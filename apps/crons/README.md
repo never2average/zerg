@@ -1,5 +1,3 @@
 # crons
 
-Crons master. Starts background agents in the compute area on a schedule. Holds schedules only, no task logic.
-
-Nothing is implemented here yet.
+Crons master. Turns due schedules into queued runs. Holds schedules only, no task logic.

@@ -2,5 +2,9 @@
   "name": "@zerg/harness",
   "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "bin": { "zerg": "./src/cli.ts" },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0"
+  }
 }

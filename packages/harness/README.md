@@ -1,5 +1,7 @@
 # harness
 
-The harness users run on their own device. It is a fork of pi (pi.dev) that connects to the API plane over MCP. Every harness in the harness library is a fork of pi.
+The harness users run on their own device: pi (pi.dev), set up to connect to the API plane over MCP.
 
-The pi source has not been brought in yet.
+`zerg login --url <api-url> --key <key>` saves the connection; `zerg` starts pi with its own config directory (`~/.zerg/agent`), the zerg MCP server, an extension that registers each session, and a system prompt addition explaining how to work with other functions.
+
+This uses pi as a pinned dependency. It is not yet a source fork.

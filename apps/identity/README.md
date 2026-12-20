@@ -1,5 +1,3 @@
 # identity
 
-Identity plane. People, accounts, devices, keys, delegation and revocation.
-
-Nothing is implemented here yet.
+Identity plane. Issues and checks keys, ties them to a person and device or to a background harness, resolves the active harness, and follows delegation and revocation.

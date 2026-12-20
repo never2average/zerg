@@ -48,7 +48,6 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await server.stop(true);
-  await sql.end();
 });
 
 test("a bad key is turned away", async () => {

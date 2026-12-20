@@ -9,9 +9,13 @@
   "scripts": {
     "validate": "bun packages/schema/src/validate.ts",
     "typecheck": "tsc --noEmit",
-    "test": "bun test",
+    "test": "ZERG_GRANT_SECRET=test ZERG_OBJECT_STORE_URL=s3://zerg-sessions bun test",
     "api": "bun apps/api/src/server.ts",
-    "bootstrap": "bun apps/api/src/bootstrap.ts"
+    "bootstrap": "bun apps/api/src/bootstrap.ts",
+    "db:migrate": "for f in supabase/migrations/*.sql; do psql \"$DATABASE_URL\" -v ON_ERROR_STOP=1 -q -f \"$f\"; done",
+    "crons": "bun apps/crons/src/index.ts",
+    "compute": "bun apps/compute/src/index.ts",
+    "zerg": "bun packages/harness/src/cli.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",
