@@ -1,0 +1,1452 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "multiplayer-platform.schema.json",
+  "title": "Multiplayer AI platform workspace",
+  "description": "Mirrors the model: a function measures, has optimized, and owns; a harness has an account and TODOS under four headings. The platform holds no task knowledge: only structural kinds are fixed here; every other allowed value comes from the enum registry.",
+  "type": "object",
+  "required": [
+    "harnesses",
+    "people",
+    "functions",
+    "artifacts",
+    "enums"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "harnesses": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Harness"
+      }
+    },
+    "people": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Person"
+      }
+    },
+    "functions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Function"
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Artifact"
+      }
+    },
+    "enums": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Enum"
+      }
+    },
+    "consumptions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Consumption"
+      },
+      "description": "Append-only double-entry ledger. A resource's used capacity and a budget's consumed total are both derived from it and must agree row for row."
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Change"
+      },
+      "description": "Append-only version history of the workspace outside TODO and artifact events."
+    },
+    "as_of": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When this snapshot was taken. 'Now' for every time-relative reading; due dates, expiries and windows never advance it. Anything dated after it has not happened yet: a link or relation whose ended_at is later is still live, and an account whose revoked_at is later can still act."
+    }
+  },
+  "$defs": {
+    "Id": {
+      "description": "Slug such as TODO-12, FN-3, ART-7. Minted by the platform and unique across the whole workspace, whichever harness a TODO sits under.",
+      "type": "string",
+      "pattern": "^[A-Z]{2,5}-[0-9]+$"
+    },
+    "EnumValue": {
+      "description": "A value that must exist in the named enum of the registry.",
+      "type": "object",
+      "required": [
+        "enum",
+        "value"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "enum": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    "Amount": {
+      "type": "object",
+      "required": [
+        "quantity",
+        "unit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "quantity": {
+          "type": "number",
+          "minimum": 0
+        },
+        "unit": {
+          "$ref": "#/$defs/EnumValue"
+        }
+      }
+    },
+    "Account": {
+      "description": "The identity a harness session runs under.",
+      "type": "object",
+      "required": [
+        "id",
+        "person",
+        "function",
+        "harness"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "person": {
+          "$ref": "#/$defs/Id",
+          "description": "Person the harness acts for."
+        },
+        "function": {
+          "$ref": "#/$defs/Id",
+          "description": "Function the harness acts within."
+        },
+        "harness": {
+          "type": "string",
+          "description": "Name of the connecting harness; opaque to the platform."
+        },
+        "delegated_by": {
+          "$ref": "#/$defs/Id",
+          "description": "Account that delegated to this one, if any. A delegate's authority ends when its delegator is revoked: it may raise or resolve nothing after that time. This passes down a chain: an account whose delegator has no authority has none either."
+        },
+        "key_id": {
+          "type": "string",
+          "description": "Identifier of the API key; never the secret."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "revoked_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "Harness": {
+      "description": "A harness as the platform sees it: its account and its TODO list, which holds the TODOs under four headings and the sessions. Reading, planning, writing and tool execution happen inside the harness and are not stored.",
+      "type": "object",
+      "required": [
+        "account"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "$ref": "#/$defs/Account"
+        },
+        "todos": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "context_clarification": {
+              "description": "Context another function owns.",
+              "type": "array",
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/Todo"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "context_clarification"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "resource_consumption_approval": {
+              "description": "Consuming a resource the harness's function does not own.",
+              "type": "array",
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/Todo"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "resource_consumption_approval"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "approach_approval": {
+              "description": "A plan that affects another function's resources.",
+              "type": "array",
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/Todo"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "approach_approval"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "resource_budget_crud": {
+              "description": "Creating, changing or removing a standing budget.",
+              "type": "array",
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/Todo"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "const": "resource_budget_crud"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "sessions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Session"
+              },
+              "description": "Sessions owned by this TODO list. A TODO names the ones relevant to it in its own `sessions`."
+            }
+          }
+        }
+      }
+    },
+    "Person": {
+      "type": "object",
+      "required": [
+        "id",
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string",
+          "format": "email"
+        }
+      }
+    },
+    "Function": {
+      "description": "A company function: what it measures, what it has optimized, and what it owns. Ownership is by containment, so every resource, context and approval has exactly one owner.",
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "members",
+        "owns"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "person"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "person": {
+                "$ref": "#/$defs/Id"
+              },
+              "role": {
+                "$ref": "#/$defs/EnumValue"
+              },
+              "from": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "until": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        },
+        "escalates_to": {
+          "$ref": "#/$defs/Id",
+          "description": "Person who breaks a deadlock between this function and another."
+        },
+        "measures": {
+          "description": "KPIs.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "name"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "target": {
+                "$ref": "#/$defs/Amount"
+              }
+            }
+          }
+        },
+        "optimized": {
+          "description": "Workflows and processes the function runs in its own harness. Listed for discovery only; the platform does not execute them.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "artifact": {
+                "$ref": "#/$defs/Id"
+              }
+            }
+          }
+        },
+        "owns": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "resources": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Resource"
+              }
+            },
+            "allocations": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Budget"
+              },
+              "description": "Budgets this function has granted over its own resources."
+            },
+            "context": {
+              "description": "Topics this function is the authority on; routes context clarification TODOs.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "topic"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "topic": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "artifact": {
+                    "$ref": "#/$defs/Id"
+                  },
+                  "contact": {
+                    "$ref": "#/$defs/Id"
+                  }
+                }
+              }
+            },
+            "approvals": {
+              "description": "Who in the function may resolve approval TODOs, and over what.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "approvers"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "resource": {
+                    "$ref": "#/$defs/Id",
+                    "description": "Omit to cover every resource the function owns."
+                  },
+                  "up_to": {
+                    "$ref": "#/$defs/Amount"
+                  },
+                  "approvers": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/Id"
+                    },
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Resource": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "class"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "class": {
+          "$ref": "#/$defs/EnumValue",
+          "description": "Company-defined, e.g. money, compute, dataset, system, people time."
+        },
+        "classification": {
+          "$ref": "#/$defs/EnumValue"
+        },
+        "capacity": {
+          "$ref": "#/$defs/Amount"
+        },
+        "person": {
+          "$ref": "#/$defs/Id",
+          "description": "For a people's-time resource: whose time it is."
+        },
+        "capacity_period": {
+          "$ref": "#/$defs/EnumValue"
+        }
+      }
+    },
+    "Budget": {
+      "description": "A standing approval: consumption inside it needs no TODO.",
+      "type": "object",
+      "required": [
+        "resource",
+        "members",
+        "limit"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "resource": {
+          "$ref": "#/$defs/Id"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "People allowed to consume, drawn from the company-wide people list; not limited to the owning function's members."
+        },
+        "limit": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Amount"
+            }
+          ],
+          "description": "Limit per period. Periods run back to back from starts_at, start inclusive; with no period there is one, from starts_at to expires_at. A period is over limit when, after any draw citing this budget, the running total of such draws in the period exceeds the limit in force at that draw's time; limit history is replayed from `changes`. A draw that also cites a TODO still counts. Before the first recorded limit change, the limit in force is that change's `from`; with no change, this field."
+        },
+        "consumed": {
+          "$ref": "#/$defs/Amount",
+          "description": "Derived: ledger draws citing this budget in the current period. The ledger is authoritative."
+        },
+        "period": {
+          "$ref": "#/$defs/EnumValue"
+        },
+        "per_action_limit": {
+          "$ref": "#/$defs/Amount"
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "End of the budget. Deleting a budget is recorded by setting this and adding a change."
+        },
+        "starts_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the budget takes effect; also the anchor from which periods are counted."
+        },
+        "created_by": {
+          "$ref": "#/$defs/Id",
+          "description": "Budget TODO that created it, if any."
+        }
+      }
+    },
+    "Todo": {
+      "description": "A typed request across an ownership boundary. It lives under the harness that raised it, so the requester is implicit.",
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "to",
+        "state",
+        "payload",
+        "created_at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "type": {
+          "enum": [
+            "context_clarification",
+            "approach_approval",
+            "resource_consumption_approval",
+            "resource_budget_crud"
+          ]
+        },
+        "to": {
+          "$ref": "#/$defs/Id",
+          "description": "Owning function, resolved from what the functions own."
+        },
+        "initiatives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Every initiative (root artifact) this TODO belongs to. Membership is stated here only: it is never inherited from `about`, `for`, a linked TODO or a merge. A TODO with none belongs to no initiative."
+        },
+        "about": {
+          "description": "Everything the TODO concerns: where the answer will live, or the resource in question. May span several artifacts or initiatives.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/About"
+          }
+        },
+        "for": {
+          "description": "The requester's own section that is waiting on this TODO.",
+          "type": "object",
+          "required": [
+            "artifact"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "artifact": {
+              "$ref": "#/$defs/Id"
+            },
+            "section": {
+              "type": "string"
+            }
+          }
+        },
+        "links": {
+          "description": "Directed relations from this TODO to others; this is the graph of the TODOs. Waiting: an open TODO waits on (1) every TODO it depends_on, until that one is positive; (2) every TODO that is part_of it, until that one reaches any finished state; (3) the TODO it is a duplicate_of, until that one is positive; (4) any TODO that is an escalation_of it, until that one finishes. If a waited-on TODO is void because another supersedes it, continues it by handover_of, or it is a duplicate, the wait moves to that other TODO. A negative target, or a void one with no replacement, keeps the dependant waiting. A link with ended_at is history: it is not part of the current graph and makes nobody wait.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "rel",
+              "todo"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "rel": {
+                "description": "Read every link as: this TODO <rel> the linked TODO. depends_on: this one cannot proceed until the linked one reaches a positive outcome. caused_by: this one was raised because of the linked one's content or resolution; neither waits. supersedes: this one replaces the linked one, which is void. part_of: this one is a sub-request raised in order to resolve the linked one, which waits on it. escalation_of: this one asks a deadlock-breaker to settle the linked one. duplicate_of: this one asks the same thing; the linked one's resolution answers both. handover_of: this one continues the linked one under a new requester. revises: this one changes a decision the linked one recorded, which stays valid until this resolves positively. invalidated_by: the linked one made this one's resolution void.",
+                "enum": [
+                  "depends_on",
+                  "caused_by",
+                  "supersedes",
+                  "part_of",
+                  "escalation_of",
+                  "duplicate_of",
+                  "handover_of",
+                  "revises",
+                  "invalidated_by"
+                ]
+              },
+              "todo": {
+                "$ref": "#/$defs/Id"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "$ref": "#/$defs/Id",
+                "description": "Account that recorded the link."
+              },
+              "ended_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the link stopped holding. The link is history only once this is at or before `as_of`."
+              }
+            }
+          }
+        },
+        "batch": {
+          "$ref": "#/$defs/Id",
+          "description": "Shared by sibling TODOs raised together as one fan-out; no object stands behind it."
+        },
+        "state": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/EnumValue"
+            }
+          ],
+          "description": "Equals the state of the last event. A TODO is open while its state means pending or held. A state that has a `means` is authoritative: a re-opened TODO, whose state means pending or held while an earlier resolution carries `voided`, is open. Only a state with no `means` takes its meaning from the resolution: the outcome's meaning, or void if that resolution is voided."
+        },
+        "blocking": {
+          "type": "boolean",
+          "default": true,
+          "description": "false: the requester's own `for` section can proceed without this TODO. It does not weaken links: other TODOs that depend on this one still wait."
+        },
+        "payload": {
+          "type": "object"
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "description": "Sessions the resolver may read for context."
+        },
+        "resolution": {
+          "$ref": "#/$defs/Resolution"
+        },
+        "rerouted_from": {
+          "$ref": "#/$defs/Id",
+          "description": "Previous addressee; a reroute is also an ownership correction."
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "due_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "events": {
+          "description": "Append-only history. The state field is the state of the last event. 'Last' means latest `at`, not position in the array.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "at",
+              "by",
+              "state"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "$ref": "#/$defs/Id",
+                "description": "Account that caused the event."
+              },
+              "state": {
+                "$ref": "#/$defs/EnumValue"
+              },
+              "outcome": {
+                "$ref": "#/$defs/EnumValue"
+              },
+              "to": {
+                "$ref": "#/$defs/Id",
+                "description": "New addressee, when the event is a reroute."
+              },
+              "note": {
+                "type": "string"
+              },
+              "cause": {
+                "$ref": "#/$defs/Id",
+                "description": "TODO, artifact, change or account that caused this event."
+              },
+              "requester": {
+                "$ref": "#/$defs/Id",
+                "description": "Account that owns the request from this event on. The current requester is the last one named, else the containing harness's account. Use this when the same TODO continues under a new requester; use a handover_of link only when the successor raises a new TODO under its own harness."
+              }
+            }
+          }
+        },
+        "awaits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "uniqueItems": true,
+          "description": "Initiatives that must reach a positive status before this TODO can proceed. The wait stays on the named initiative: it does not move to an initiative that one was merged into."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "context_clarification"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "required": [
+                  "question"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "question": {
+                    "type": "string"
+                  },
+                  "already_known": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "approach_approval"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "required": [
+                  "summary",
+                  "affected"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "summary": {
+                    "type": "string"
+                  },
+                  "plan": {
+                    "$ref": "#/$defs/Id",
+                    "description": "Artifact holding the full plan."
+                  },
+                  "plan_version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Version of the whole plan artifact being approved; any later version makes the approval stale. Omit when the approval is pinned per section through `about`."
+                  },
+                  "affected": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/Id"
+                    },
+                    "minItems": 1,
+                    "description": "Resources, budgets or functions the approach touches."
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "resource_consumption_approval"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "required": [
+                  "resource",
+                  "amount",
+                  "purpose"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "resource": {
+                    "$ref": "#/$defs/Id"
+                  },
+                  "amount": {
+                    "$ref": "#/$defs/Amount"
+                  },
+                  "purpose": {
+                    "type": "string"
+                  },
+                  "budget": {
+                    "$ref": "#/$defs/Id",
+                    "description": "Budget this request exceeds or falls outside."
+                  },
+                  "window": {
+                    "description": "When the resource is needed.",
+                    "type": "object",
+                    "required": [
+                      "from",
+                      "to"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "from": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "to": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "resource_budget_crud"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "required": [
+                  "op"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "create",
+                      "update",
+                      "delete"
+                    ]
+                  },
+                  "target": {
+                    "$ref": "#/$defs/Id",
+                    "description": "Existing budget for update or delete."
+                  },
+                  "budget": {
+                    "$ref": "#/$defs/Budget"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "About": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {
+          "$ref": "#/$defs/Id"
+        },
+        "section": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Version of the named section if a section is given, else of the artifact. While the TODO is unresolved: the version it was raised against. Once resolved: the version it was resolved against. An approval is stale when it still holds (not voided) and this is lower than the current version of that section, or of the artifact if no section is named; a change elsewhere in the artifact does not make a section-pinned approval stale."
+        },
+        "resource": {
+          "$ref": "#/$defs/Id"
+        },
+        "topic": {
+          "type": "string",
+          "description": "For context clarification: the owning function's context topic this was routed by."
+        }
+      },
+      "dependentRequired": {
+        "section": [
+          "artifact"
+        ],
+        "version": [
+          "artifact"
+        ]
+      }
+    },
+    "Consumption": {
+      "description": "One double-entry posting. Every draw has two sides and both are always named: the supply side, the `resource` whose owning function's capacity goes down, and the demand side, the `budget` or approved `todo` whose consumed total goes up by the same amount. Rows are never edited or deleted; a correction is a new row.",
+      "type": "object",
+      "required": [
+        "id",
+        "resource",
+        "amount",
+        "by",
+        "at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "resource": {
+          "$ref": "#/$defs/Id"
+        },
+        "amount": {
+          "$ref": "#/$defs/Amount"
+        },
+        "by": {
+          "$ref": "#/$defs/Id",
+          "description": "Consuming account."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "budget": {
+          "$ref": "#/$defs/Id"
+        },
+        "todo": {
+          "$ref": "#/$defs/Id",
+          "description": "Approved consumption TODO this draw was made under."
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "initiatives": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Every initiative this draw served. Stated here only; never inherited from the TODO or budget it cites. The same holds for a refund: it reduces only the initiatives it names itself, not those of the draw it reverses."
+        },
+        "reverses": {
+          "$ref": "#/$defs/Id",
+          "description": "Draw this row refunds, as a contra entry: same resource and same budget or TODO as that draw, amount no larger. It is posted at its own `at` and counts in the period containing that time, lowering both sides' running totals from then on; the original row is untouched, and a period that had already gone over limit stays recorded as over."
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "budget"
+          ]
+        },
+        {
+          "required": [
+            "todo"
+          ]
+        }
+      ]
+    },
+    "Resolution": {
+      "type": "object",
+      "required": [
+        "outcome",
+        "by",
+        "at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/EnumValue"
+        },
+        "by": {
+          "$ref": "#/$defs/Id",
+          "description": "Resolving account."
+        },
+        "drafted_by": {
+          "$ref": "#/$defs/Id",
+          "description": "Account of the agent that drafted it, if any."
+        },
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "answer": {
+          "type": "string"
+        },
+        "counter": {
+          "type": "object",
+          "description": "Counter-proposal in the shape of the TODO's payload."
+        },
+        "grant": {
+          "description": "Signed proof of approval a harness hook or resource gateway can verify.",
+          "type": "object",
+          "required": [
+            "token",
+            "expires_at"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "token": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "voided": {
+          "description": "The only source of truth for whether a resolution still holds; links never void a resolution by themselves. Set it whenever the resolution stops holding for any reason, including when a resolved TODO is superseded, revised by a TODO that resolved positively, or invalidated. An expired grant does not void the resolution.",
+          "type": "object",
+          "required": [
+            "at",
+            "by"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "by": {
+              "$ref": "#/$defs/Id"
+            },
+            "cause": {
+              "$ref": "#/$defs/Id",
+              "description": "TODO, artifact, change or account that voided it."
+            }
+          }
+        },
+        "accepted": {
+          "description": "The requester's verdict on the resolution, e.g. sufficient or insufficient.",
+          "type": "object",
+          "required": [
+            "by",
+            "at",
+            "verdict"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "by": {
+              "$ref": "#/$defs/Id"
+            },
+            "at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "verdict": {
+              "$ref": "#/$defs/EnumValue"
+            }
+          }
+        }
+      }
+    },
+    "Artifact": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "version",
+        "sections"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "title": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/EnumValue"
+        },
+        "parent": {
+          "$ref": "#/$defs/Id",
+          "description": "The document this one is a part of. Unrelated to merging or splitting initiatives; see relations."
+        },
+        "opened_by": {
+          "$ref": "#/$defs/Id"
+        },
+        "status": {
+          "$ref": "#/$defs/EnumValue",
+          "description": "Company-defined lifecycle, e.g. active, dropped, chosen, done."
+        },
+        "due_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Bumped on any change to the artifact, including a change to any one section."
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "owner"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "owner": {
+                "$ref": "#/$defs/Id",
+                "description": "Function or person that alone may write this section."
+              },
+              "content": {
+                "type": "string"
+              },
+              "content_uri": {
+                "type": "string",
+                "format": "uri"
+              },
+              "updated_by": {
+                "$ref": "#/$defs/Id"
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/Id"
+                },
+                "description": "TODOs and sessions the content came from."
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Bumped when this section's content changes; approvals pinned to an older value are stale."
+              }
+            }
+          }
+        },
+        "is_initiative": {
+          "type": "boolean",
+          "description": "True for an artifact that stands for an initiative; false or absent for standing documents and child documents."
+        },
+        "relations": {
+          "description": "Read each as: this artifact <rel> the named artifact. depends_on: cannot finish until it reaches a positive status. merged_into: absorbed by it. split_from: carved out of it. follows: the next occurrence after it. part_of: a sub-programme of it. occurrence_of: one run of a standing set-up. None of these changes membership: a TODO or consumption belongs only to the initiatives its own `initiatives` list names. A roll-up of an initiative additionally includes records naming initiatives merged into it or part of it. Roll-up is transitive: it follows chains of merged_into and part_of, through relations live at `as_of` only.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "rel",
+              "artifact"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "rel": {
+                "enum": [
+                  "depends_on",
+                  "merged_into",
+                  "split_from",
+                  "follows",
+                  "part_of",
+                  "occurrence_of"
+                ]
+              },
+              "artifact": {
+                "$ref": "#/$defs/Id"
+              },
+              "section": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "$ref": "#/$defs/Id"
+              },
+              "ended_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the relation stopped holding. It is history only once this is at or before `as_of`."
+              }
+            }
+          }
+        },
+        "events": {
+          "description": "Append-only status history. The status field is the status of the last event, where 'last' means latest `at`, not position in the array; status at a past instant is that of the latest event at or before it. With no created_at, the artifact exists from its first event.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "at",
+              "by",
+              "status"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "by": {
+                "$ref": "#/$defs/Id"
+              },
+              "status": {
+                "$ref": "#/$defs/EnumValue"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "cause": {
+                "$ref": "#/$defs/Id",
+                "description": "TODO, artifact, change or account that caused the change."
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "blocked_by": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "uniqueItems": true,
+          "description": "TODOs this artifact cannot finish without. The artifact is blocked while any of them is open, whatever its own status."
+        }
+      }
+    },
+    "Enum": {
+      "type": "object",
+      "required": [
+        "key",
+        "version",
+        "values"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "e.g. todo.state, todo.outcome, resource.class, amount.unit."
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "owner": {
+          "$ref": "#/$defs/Id"
+        },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "terminal": {
+                "type": "boolean",
+                "description": "For state enums: no further transitions."
+              },
+              "next": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "For state enums: allowed following values."
+              },
+              "deprecated": {
+                "type": "boolean"
+              },
+              "initial": {
+                "type": "boolean",
+                "description": "For state and status enums: a value a new record may start in."
+              },
+              "means": {
+                "description": "What the platform may conclude from a company-named state, status or outcome. pending: still being worked. held: paused, may resume. positive: finished in the requester's favour; dependants may proceed. negative: finished against; dependants stay blocked. void: withdrawn, cancelled, superseded or absorbed; does not count either way.",
+                "enum": [
+                  "pending",
+                  "held",
+                  "positive",
+                  "negative",
+                  "void"
+                ]
+              },
+              "months": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "For period enums: length in calendar months."
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "For period enums shorter than a month: length in days."
+              }
+            }
+          }
+        }
+      }
+    },
+    "Session": {
+      "description": "Pointer to an append-only JSONL transcript in bucket storage. Owned by the TODO list it sits under, not by the person or account that started it: it stays with that list when the person leaves or the account is revoked.",
+      "type": "object",
+      "required": [
+        "id",
+        "uri",
+        "device",
+        "started_by"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "uri": {
+          "type": "string",
+          "format": "uri"
+        },
+        "redacted": {
+          "type": "boolean"
+        },
+        "visible_to": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          }
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ended_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "started_by": {
+          "$ref": "#/$defs/Id",
+          "description": "Account that started it. Provenance only, not ownership."
+        },
+        "device": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false,
+          "description": "Device the session ran on.",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Stable device identifier issued at enrolment."
+            },
+            "kind": {
+              "$ref": "#/$defs/EnumValue",
+              "description": "Device kind, from the enum registry."
+            },
+            "label": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "Change": {
+      "description": "Version history for every stored value that has no history of its own: one row per change, like a commit touching one field (who, when, which record and field, old value, new value, why). TODOs and artifacts keep their own `events`; everything else (a budget limit, a resource moving function, membership, an enum, a version number) is versioned here. Append-only and ordered by `at`, so any past state can be rebuilt by replay.",
+      "type": "object",
+      "required": [
+        "at",
+        "by",
+        "entity",
+        "field"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "by": {
+          "$ref": "#/$defs/Id"
+        },
+        "entity": {
+          "$ref": "#/$defs/Id",
+          "description": "Budget, resource, function, artifact, account, TODO or consumption that changed."
+        },
+        "field": {
+          "type": "string",
+          "description": "Dotted path of the stored field, e.g. limit, members, sections.<key>.version. Use `owner` when a resource or budget moves to another function. `from` and `to` hold values in the field's own stored shape, never prose."
+        },
+        "from": {},
+        "to": {},
+        "cause": {
+          "$ref": "#/$defs/Id",
+          "description": "TODO, artifact, change or account behind the change, if any. A change made by resolving a TODO is recorded here too, with that TODO as cause, so every value can be replayed from this ledger alone."
+        },
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "effective_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the new value takes effect, if later than `at`."
+        }
+      }
+    }
+  }
+}
