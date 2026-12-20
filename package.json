@@ -2,8 +2,19 @@
   "name": "zerg",
   "private": true,
   "type": "module",
-  "workspaces": ["apps/*", "packages/*"],
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "validate": "bun packages/schema/src/validate.ts"
+    "validate": "bun packages/schema/src/validate.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "api": "bun apps/api/src/server.ts",
+    "bootstrap": "bun apps/api/src/bootstrap.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "typescript": "^7.1.2"
   }
 }

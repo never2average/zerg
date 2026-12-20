@@ -2,5 +2,7 @@
   "name": "@zerg/identity",
   "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@zerg/db": "workspace:*" }
 }

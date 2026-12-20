@@ -2,5 +2,16 @@
   "name": "@zerg/api",
   "version": "0.0.0",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "start": "bun src/server.ts",
+    "bootstrap": "bun src/bootstrap.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@zerg/db": "workspace:*",
+    "@zerg/identity": "workspace:*",
+    "@zerg/schema": "workspace:*",
+    "zod": "^4.6.7"
+  }
 }
