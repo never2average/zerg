@@ -17,7 +17,8 @@
       "type": "array",
       "items": {
         "$ref": "#/$defs/Harness"
-      }
+      },
+      "description": "The harness library: every harness in the company."
     },
     "people": {
       "type": "array",
@@ -104,11 +105,10 @@
       }
     },
     "Account": {
-      "description": "The identity a harness session runs under.",
+      "description": "The identity a harness acts under. It belongs to the harness, not to whoever is using it.",
       "type": "object",
       "required": [
         "id",
-        "person",
         "function",
         "harness"
       ],
@@ -119,7 +119,7 @@
         },
         "person": {
           "$ref": "#/$defs/Id",
-          "description": "Person the harness acts for."
+          "description": "Set only when the harness is one person's own. Omitted for a harness in the library that people switch into."
         },
         "function": {
           "$ref": "#/$defs/Id",
@@ -148,7 +148,7 @@
       }
     },
     "Harness": {
-      "description": "A harness as the platform sees it: its account and its TODO list, which holds the TODOs under four headings and the sessions. Reading, planning, writing and tool execution happen inside the harness and are not stored.",
+      "description": "A harness as the platform sees it: its account and its TODO list, which holds the TODOs under four headings and the sessions. Every harness is an entry in the harness library and outlives whoever is using it: a person switches their active harness to an existing one and picks up its TODO list and sessions. Reading, planning, writing and tool execution happen inside the harness and are not stored.",
       "type": "object",
       "required": [
         "account"
@@ -242,6 +242,19 @@
               "description": "Sessions owned by this TODO list. A TODO names the ones relevant to it in its own `sessions`."
             }
           }
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "players": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "description": "People who may make this their active harness. Absent: the current members of the account's function."
         }
       }
     },
@@ -262,6 +275,10 @@
         "email": {
           "type": "string",
           "format": "email"
+        },
+        "active_harness": {
+          "$ref": "#/$defs/Id",
+          "description": "Account id of the harness this person is currently using. They must be one of its players. Each switch is recorded in `changes`."
         }
       }
     },
@@ -447,7 +464,7 @@
         },
         "class": {
           "$ref": "#/$defs/EnumValue",
-          "description": "Company-defined, e.g. money, compute, dataset, system, people time."
+          "description": "Company-defined. Covers everything a function owns that others must ask for: money, compute, people's time, data (a dataset, a table, a document store) and platform access (a seat, role or credential on a system the function administers)."
         },
         "classification": {
           "$ref": "#/$defs/EnumValue"
@@ -461,6 +478,13 @@
         },
         "capacity_period": {
           "$ref": "#/$defs/EnumValue"
+        },
+        "access_levels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EnumValue"
+          },
+          "description": "For data and platform access: the levels that can be granted, e.g. read, write, admin."
         }
       }
     },
@@ -469,8 +493,7 @@
       "type": "object",
       "required": [
         "resource",
-        "members",
-        "limit"
+        "members"
       ],
       "additionalProperties": false,
       "properties": {
@@ -520,8 +543,24 @@
         "created_by": {
           "$ref": "#/$defs/Id",
           "description": "Budget TODO that created it, if any."
+        },
+        "access": {
+          "$ref": "#/$defs/EnumValue",
+          "description": "Standing access: every member holds this level on the resource without asking, until expires_at. With no limit, use is logged in the ledger but never over limit."
         }
-      }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "limit"
+          ]
+        },
+        {
+          "required": [
+            "access"
+          ]
+        }
+      ]
     },
     "Todo": {
       "description": "A typed request across an ownership boundary. It lives under the harness that raised it, so the requester is implicit.",
@@ -709,6 +748,10 @@
               "requester": {
                 "$ref": "#/$defs/Id",
                 "description": "Account that owns the request from this event on. The current requester is the last one named, else the containing harness's account. Use this when the same TODO continues under a new requester; use a handover_of link only when the successor raises a new TODO under its own harness."
+              },
+              "person": {
+                "$ref": "#/$defs/Id",
+                "description": "Person who was using the harness at the time, since `by` names the harness's account and a harness can be shared."
               }
             }
           }
@@ -805,7 +848,6 @@
               "payload": {
                 "required": [
                   "resource",
-                  "amount",
                   "purpose"
                 ],
                 "additionalProperties": false,
@@ -841,8 +883,24 @@
                         "format": "date-time"
                       }
                     }
+                  },
+                  "access": {
+                    "$ref": "#/$defs/EnumValue",
+                    "description": "Level of access asked for, for data and platform access. Use `window` for how long. May be combined with an amount, e.g. read access to at most N rows."
                   }
-                }
+                },
+                "anyOf": [
+                  {
+                    "required": [
+                      "amount"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "access"
+                    ]
+                  }
+                ]
               }
             }
           }
@@ -971,6 +1029,10 @@
         "reverses": {
           "$ref": "#/$defs/Id",
           "description": "Draw this row refunds, as a contra entry: same resource and same budget or TODO as that draw, amount no larger. It is posted at its own `at` and counts in the period containing that time, lowering both sides' running totals from then on; the original row is untouched, and a period that had already gone over limit stays recorded as over."
+        },
+        "person": {
+          "$ref": "#/$defs/Id",
+          "description": "Person who was using the harness at the time, since `by` names the harness's account and a harness can be shared."
         }
       },
       "anyOf": [
@@ -1018,7 +1080,7 @@
           "description": "Counter-proposal in the shape of the TODO's payload."
         },
         "grant": {
-          "description": "Signed proof of approval a harness hook or resource gateway can verify.",
+          "description": "Signed proof of approval a harness hook or resource gateway can verify. For data and platform access the owning function's system honours it directly; the platform never holds the credential or proxies the data.",
           "type": "object",
           "required": [
             "token",
@@ -1032,6 +1094,10 @@
             "expires_at": {
               "type": "string",
               "format": "date-time"
+            },
+            "access": {
+              "$ref": "#/$defs/EnumValue",
+              "description": "Level actually granted, which may be lower than asked."
             }
           }
         },
@@ -1078,6 +1144,10 @@
               "$ref": "#/$defs/EnumValue"
             }
           }
+        },
+        "person": {
+          "$ref": "#/$defs/Id",
+          "description": "Person who was using the harness at the time, since `by` names the harness's account and a harness can be shared."
         }
       }
     },
@@ -1403,6 +1473,10 @@
               "type": "string"
             }
           }
+        },
+        "person": {
+          "$ref": "#/$defs/Id",
+          "description": "Person who was using the harness in this session."
         }
       }
     },
