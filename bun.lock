@@ -1,0 +1,62 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "zerg",
+    },
+    "apps/api": {
+      "name": "@zerg/api",
+      "version": "0.0.0",
+    },
+    "apps/compute": {
+      "name": "@zerg/compute",
+      "version": "0.0.0",
+    },
+    "apps/crons": {
+      "name": "@zerg/crons",
+      "version": "0.0.0",
+    },
+    "apps/identity": {
+      "name": "@zerg/identity",
+      "version": "0.0.0",
+    },
+    "packages/harness": {
+      "name": "@zerg/harness",
+      "version": "0.0.0",
+    },
+    "packages/schema": {
+      "name": "@zerg/schema",
+      "version": "0.0.0",
+      "dependencies": {
+        "ajv": "^8.17.1",
+        "ajv-formats": "^3.0.1",
+      },
+    },
+  },
+  "packages": {
+    "@zerg/api": ["@zerg/api@workspace:apps/api"],
+
+    "@zerg/compute": ["@zerg/compute@workspace:apps/compute"],
+
+    "@zerg/crons": ["@zerg/crons@workspace:apps/crons"],
+
+    "@zerg/harness": ["@zerg/harness@workspace:packages/harness"],
+
+    "@zerg/identity": ["@zerg/identity@workspace:apps/identity"],
+
+    "@zerg/schema": ["@zerg/schema@workspace:packages/schema"],
+
+    "ajv": ["ajv@8.20.0", "", { "dependencies": { "fast-deep-equal": "^3.1.3", "fast-uri": "^3.0.1", "json-schema-traverse": "^1.0.0", "require-from-string": "^2.0.2" } }, "sha512-Thbli+OlOj+iMPYFBVBfJ3OmCAnaSyNn4M1vz9T6Gka5Jt9ba/HIR56joy65tY6kx/FCF5VXNB819Y7/GUrBGA=="],
+
+    "ajv-formats": ["ajv-formats@3.0.1", "", { "dependencies": { "ajv": "^8.0.0" } }, "sha512-8iUql50EUR+uUcdRQ3HDqa6EVyo3docL8g5WJ3FNcWmu62IbkGUue/pEyLBW8VGKKucTPgqeks4fIU1DA4yowQ=="],
+
+    "fast-deep-equal": ["fast-deep-equal@3.1.3", "", {}, "sha512-f3qQ9oQy9j2AhBe/H9VC91wLmKBCCU/gDOnKNAYG5hswO7BLKj09Hc5HYNz9cGI++xlpDCIgDaitVs03ATR84Q=="],
+
+    "fast-uri": ["fast-uri@3.1.9", "", {}, "sha512-hS/0Wt3Ya043oKXs0sIxrMpKQITXhMLIrVAKKXi4gozGC9v7YRWVnXIZzjNPTO02M9BdxLCWqK1yRXgNziVyJQ=="],
+
+    "json-schema-traverse": ["json-schema-traverse@1.0.0", "", {}, "sha512-NM8/P9n3XjXhIZn1lLhkFaACTOURQXjWhV4BA/RnOv8xvgqtqpAX9IO4mRQxSx1Rlo4tqzeqb0sOlruaOy3dug=="],
+
+    "require-from-string": ["require-from-string@2.0.2", "", {}, "sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw=="],
+  }
+}

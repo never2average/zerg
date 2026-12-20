@@ -1,0 +1,9 @@
+{
+  "name": "zerg",
+  "private": true,
+  "type": "module",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "validate": "bun packages/schema/src/validate.ts"
+  }
+}
