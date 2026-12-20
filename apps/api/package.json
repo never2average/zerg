@@ -12,6 +12,7 @@
     "@zerg/db": "workspace:*",
     "@zerg/identity": "workspace:*",
     "@zerg/schema": "workspace:*",
+    "croner": "^9.0.0",
     "zod": "^4.6.7"
   }
 }

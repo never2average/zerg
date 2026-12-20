@@ -11,5 +11,5 @@
     "noEmit": true,
     "types": ["bun"]
   },
-  "include": ["apps", "packages"]
+  "include": ["apps", "packages", "scripts", "test"]
 }

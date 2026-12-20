@@ -54,6 +54,68 @@ export async function initialValue(tx: Sql, workspace_id: string, key: string): 
   return row as EnumRow;
 }
 
+/**
+ * The database's clock, now. Every stored time, and every comparison with one,
+ * uses this clock: the API plane's own can differ from it by more than the gap
+ * between two calls, which would put rows out of order.
+ *
+ * It is the time of this statement, not of the transaction's start. Ask for it
+ * after taking the row lock of the record being changed: two transactions on
+ * one record then get times in the order they got the lock, which is the order
+ * their changes happened.
+ */
+export async function dbNow(tx: Sql): Promise<Date> {
+  const [row] = await tx`select clock_timestamp() as now`;
+  return new Date(row.now);
+}
+
+// ───────────────────────── acting for a function ─────────────────────────────
+
+export async function isCurrentMember(tx: Sql, function_id: string, person_id: string): Promise<boolean> {
+  const [m] = await tx`
+    select 1 from function_members where function_id = ${function_id} and person_id = ${person_id}
+      and (member_from is null or member_from <= now()) and (member_until is null or member_until > now())`;
+  return !!m;
+}
+
+/**
+ * The caller acts for the function: they are using one of its harnesses and,
+ * if a person is behind the key, that person is a current member. A background
+ * agent of the function has no person and acts for it by being its harness.
+ */
+export async function actsFor(tx: Sql, actor: Actor, function_id: string): Promise<boolean> {
+  if (actor.function_id !== function_id) return false;
+  return actor.person_id ? isCurrentMember(tx, function_id, actor.person_id) : true;
+}
+
+/** Changing what a function owns: only for a caller who acts for it. */
+export async function requireMember(tx: Sql, actor: Actor, function_id: string, what: string) {
+  if (actor.function_id !== function_id)
+    refuse(`${what} belongs to ${function_id}; only a current member of that function, acting as one of its harnesses, can change it. Raise a TODO to ${function_id} instead`);
+  if (actor.person_id && !(await isCurrentMember(tx, function_id, actor.person_id)))
+    refuse(`you are not a current member of ${function_id}, so you cannot change what it owns`);
+}
+
+/**
+ * Deciding for a function is changing what it owns: the caller is using one of
+ * its harnesses, so only their own membership is left to check. A harness of
+ * the function in the hands of someone whose membership has ended, or has not
+ * started, does not speak for it.
+ */
+export async function requireDecider(tx: Sql, actor: Actor, what: string) {
+  if (actor.person_id && !(await isCurrentMember(tx, actor.function_id, actor.person_id)))
+    refuse(`you are not a current member of ${actor.function_id}, so you cannot ${what} for it`);
+}
+
+// ───────────────────────── values checked at the door ────────────────────────
+
+/** The schema's Id: a slug the platform minted, such as TODO-12 or ART-7. */
+export const ID = /^[A-Z]{2,5}-[0-9]+$/;
+
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$/;
+/** The schema's date-time: a full ISO 8601 time with its offset. Anything else is refused before it can be stored. */
+export const isDateTime = (s: string) => ISO.test(s) && !Number.isNaN(Date.parse(s));
+
 export const sameUnit = (a: EnumValue, b: EnumValue) => a.enum === b.enum && a.value === b.value;
 
 export const iso = (d: Date | string | null | undefined) => (d == null ? undefined : new Date(d).toISOString());

@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Typecheck and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgres://zerg:zerg@localhost:55432/zerg_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      # pi, which the harness package starts, needs Node 22.19 or newer
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      # Postgres and MinIO from the compose file: the same stores the suite uses on a laptop
+      - run: bun run services
+      - run: docker compose exec -T postgres createdb -U zerg zerg_test
+      # test/env.ts applies the migrations and checks the object store before the first test
+      - run: bun run test
+      - if: always()
+        run: bun run down
+
+  e2e:
+    name: Stack end to end
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - run: bun install --frozen-lockfile
+      # builds the image, starts the stack with the stub agent, and drives it over MCP
+      - run: bun run e2e
+      - name: Container logs
+        if: failure()
+        run: docker compose logs --no-color --tail 200
+      - if: always()
+        run: bun run down

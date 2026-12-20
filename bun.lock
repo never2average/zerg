@@ -17,6 +17,7 @@
         "@zerg/db": "workspace:*",
         "@zerg/identity": "workspace:*",
         "@zerg/schema": "workspace:*",
+        "croner": "^9.0.0",
         "zod": "^4.6.7",
       },
     },
@@ -55,6 +56,10 @@
       },
       "dependencies": {
         "@earendil-works/pi-coding-agent": "1.10.0",
+      },
+      "devDependencies": {
+        "@zerg/api": "workspace:*",
+        "@zerg/db": "workspace:*",
       },
     },
     "packages/schema": {

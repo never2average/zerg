@@ -1,0 +1,3 @@
+# Settings every test file needs, checked and applied once: see test/env.ts.
+[test]
+preload = ["./test/env.ts"]

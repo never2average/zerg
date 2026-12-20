@@ -1,6 +1,7 @@
 // Artifacts: versioned documents whose sections are each owned by one function.
 import { z } from "zod";
-import { type Actor, type Sql, ENUM, compact, enumRow, initialValue, iso, refuse } from "./common";
+import { recordChange } from "@zerg/db";
+import { type Actor, type Sql, ENUM, compact, enumRow, initialValue, iso, refuse, requireDecider } from "./common";
 
 export const createInput = z.object({
   title: z.string().min(1),
@@ -30,7 +31,8 @@ export async function createArtifact(sql: Sql, actor: Actor, raw: z.input<typeof
       const mine = s.owner === actor.function_id;
       await tx`
         insert into artifact_sections (artifact_id, key, title, owner, content, updated_by, updated_at)
-        values (${a.id}, ${s.key}, ${s.title ?? null}, ${s.owner}, ${mine ? (s.content ?? null) : null}, ${mine && s.content ? actor.harness_id : null}, ${mine && s.content ? new Date() : null})`;
+        values (${a.id}, ${s.key}, ${s.title ?? null}, ${s.owner}, ${mine ? (s.content ?? null) : null}, ${mine && s.content ? actor.harness_id : null}, case when ${!!(mine && s.content)} then now() end)`;
+      await sectionHistory(tx, actor, a.id, s.key, null, { version: 1, title: s.title, content: mine ? s.content : undefined, owner: s.owner });
     }
     return readArtifact(tx, ws, a.id);
   });
@@ -44,6 +46,25 @@ export const writeInput = z.object({
   sources: z.array(z.string()).optional().describe("TODO ids this content rests on."),
 });
 
+type SectionState = { version: number; title?: string | null; content?: string | null; sources?: string[]; owner?: string };
+
+/**
+ * A section has no events of its own, so its history is kept in `changes`, one
+ * row per field that changed, under the artifact: sections.<key>.version and
+ * the content, title and sources behind that version. With these any earlier
+ * version of a section can be read back, and so can what an approval was given on.
+ */
+async function sectionHistory(tx: Sql, actor: Actor, artifact_id: string, key: string, before: SectionState | null, after: SectionState) {
+  const change = (field: string, from: unknown, to: unknown) =>
+    recordChange(tx, { workspace_id: actor.workspace_id, by: actor.harness_id, entity: artifact_id, field: `sections.${key}.${field}`, from, to });
+  if (!before && after.owner) await change("owner", null, after.owner);
+  if ((before?.content ?? null) !== (after.content ?? null)) await change("content", before?.content ?? null, after.content ?? null);
+  if ((before?.title ?? null) !== (after.title ?? null)) await change("title", before?.title ?? null, after.title ?? null);
+  const sources = (x?: string[]) => JSON.stringify(x ?? []);
+  if (sources(before?.sources) !== sources(after.sources)) await change("sources", before?.sources ?? [], after.sources ?? []);
+  await change("version", before?.version ?? null, after.version);
+}
+
 /** Write a section your function owns, or add a new one owned by your function. */
 export async function writeSection(sql: Sql, actor: Actor, raw: z.infer<typeof writeInput>) {
   const input = writeInput.parse(raw);
@@ -51,22 +72,35 @@ export async function writeSection(sql: Sql, actor: Actor, raw: z.infer<typeof w
     const ws = actor.workspace_id;
     const [a] = await tx`select id, version from artifacts where id = ${input.artifact} and workspace_id = ${ws} for update`;
     if (!a) refuse(`unknown artifact ${input.artifact}`);
-    const [s] = await tx`select owner, version from artifact_sections where artifact_id = ${a.id} and key = ${input.key}`;
+    const [s] = await tx`select owner, version, title, content, sources from artifact_sections where artifact_id = ${a.id} and key = ${input.key}`;
     if (s && s.owner !== actor.function_id) refuse(`section "${input.key}" is owned by ${s.owner}; raise a TODO to that function instead`);
-    if (input.sources?.length && (await tx`select id from todos where workspace_id = ${ws} and id in ${tx(input.sources)}`).length !== new Set(input.sources).size)
-      refuse("sources must name TODOs in this workspace");
-    const sources = tx.array(input.sources ?? [], "TEXT");
-    if (s)
+    // a section is the function's: written, or added in its name, only by a current member
+    await requireDecider(tx, actor, "write its sections");
+    const given = input.sources ? [...new Set(input.sources)] : undefined;
+    if (given?.length && (await tx`select id from todos where workspace_id = ${ws} and id in ${tx(given)}`).length !== given.length) refuse("sources must name TODOs in this workspace");
+
+    if (s) {
+      const title: string | null = input.title ?? s.title;
+      // "version: bumped when this section's content changes". Writing what is already there changes
+      // nothing: no new version, so an approval given on this version does not turn stale.
+      const sameSources = given === undefined || JSON.stringify(given) === JSON.stringify(s.sources ?? []);
+      if (input.content === s.content && title === s.title && sameSources) return readArtifact(tx, ws, a.id);
+      // new content rests on the sources named with it, and on none if none are named
+      const sources = given ?? (input.content === s.content ? (s.sources ?? []) : []);
       await tx`
-        update artifact_sections set content = ${input.content}, title = coalesce(${input.title ?? null}, title), updated_by = ${actor.harness_id},
-               updated_at = now(), sources = ${sources}, version = version + 1
+        update artifact_sections set content = ${input.content}, title = ${title}, updated_by = ${actor.harness_id},
+               updated_at = now(), sources = ${tx.array(sources, "TEXT")}, version = version + 1
         where artifact_id = ${a.id} and key = ${input.key}`;
-    else
+      await sectionHistory(tx, actor, a.id, input.key, { version: s.version, title: s.title, content: s.content, sources: s.sources ?? [] }, { version: s.version + 1, title, content: input.content, sources });
+    } else {
       await tx`
         insert into artifact_sections (artifact_id, key, title, owner, content, updated_by, updated_at, sources)
-        values (${a.id}, ${input.key}, ${input.title ?? null}, ${actor.function_id}, ${input.content}, ${actor.harness_id}, now(), ${sources})`;
+        values (${a.id}, ${input.key}, ${input.title ?? null}, ${actor.function_id}, ${input.content}, ${actor.harness_id}, now(), ${tx.array(given ?? [], "TEXT")})`;
+      await sectionHistory(tx, actor, a.id, input.key, null, { version: 1, title: input.title, content: input.content, sources: given ?? [], owner: actor.function_id });
+    }
     // any section change bumps the artifact's version
     await tx`update artifacts set version = version + 1 where id = ${a.id}`;
+    await recordChange(tx, { workspace_id: ws, by: actor.harness_id, entity: a.id, field: "version", from: a.version, to: a.version + 1 });
     return readArtifact(tx, ws, a.id);
   });
 }
@@ -82,6 +116,7 @@ export async function setArtifactStatus(sql: Sql, actor: Actor, raw: z.infer<typ
       where a.id = ${input.artifact} and a.workspace_id = ${ws} for update of a`;
     if (!a) refuse(`unknown artifact ${input.artifact}`);
     if (a.opener_function !== actor.function_id) refuse("only the function that opened an artifact can change its status");
+    await requireDecider(tx, actor, "change the status of its artifacts");
     const value = { enum: ENUM.artifactStatus, value: input.status };
     const row = await enumRow(tx, ws, value);
     if (!row.means) refuse(`"${input.status}" has no meaning set in the registry`);
@@ -95,12 +130,11 @@ export async function setArtifactStatus(sql: Sql, actor: Actor, raw: z.infer<typ
 export async function readArtifact(tx: Sql, workspace_id: string, id: string) {
   const [a] = await tx`select * from artifacts where id = ${id} and workspace_id = ${workspace_id}`;
   if (!a) refuse(`unknown artifact ${id}`);
-  const [sections, relations, events, blockers] = await Promise.all([
-    tx`select * from artifact_sections where artifact_id = ${id} order by key`,
-    tx`select * from artifact_relations where artifact_id = ${id} order by id`,
-    tx`select * from artifact_events where artifact_id = ${id} order by at, id`,
-    tx`select todo_id from artifact_blockers where artifact_id = ${id} order by todo_id`,
-  ]);
+  // one after the other: on Bun 1.3 queries sent side by side on a transaction's connection can stall while the pool is busy
+  const sections = await tx`select * from artifact_sections where artifact_id = ${id} order by key`;
+  const relations = await tx`select * from artifact_relations where artifact_id = ${id} order by id`;
+  const events = await tx`select * from artifact_events where artifact_id = ${id} order by at, id`;
+  const blockers = await tx`select todo_id from artifact_blockers where artifact_id = ${id} order by todo_id`;
   return compact({
     id: a.id as string,
     title: a.title as string,

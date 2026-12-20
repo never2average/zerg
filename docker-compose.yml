@@ -1,0 +1,133 @@
+# The whole platform on one machine: bun run up
+#
+#   API plane      http://localhost:58787/mcp   (/health, /ready)
+#   Postgres       postgres://zerg:zerg@localhost:55432/zerg
+#   Object store   http://localhost:59000       (MinIO; console on :59001)
+#
+# Host ports are out of the way of a Postgres already on 5432 and are bound to
+# this machine only. The passwords below are for local use: this file is not a
+# production deployment. In production the same image runs against Supabase
+# Postgres and an S3 endpoint, with the same variable names.
+name: zerg
+
+x-zerg: &zerg
+  build: .
+  image: zerg:local
+  # an init process, so SIGTERM reaches bun and finished agent processes are reaped
+  init: true
+  restart: unless-stopped
+
+x-database: &database
+  DATABASE_URL: postgres://zerg:zerg@postgres:5432/zerg
+
+x-object-store: &object-store
+  ZERG_OBJECT_STORE_URL: s3://zerg-sessions
+  S3_ENDPOINT: http://minio:9000
+  S3_REGION: us-east-1
+  S3_ACCESS_KEY_ID: zerg-local
+  S3_SECRET_ACCESS_KEY: zerg-local-secret
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: zerg
+      POSTGRES_PASSWORD: zerg
+      POSTGRES_DB: zerg
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zerg -d zerg"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  minio:
+    # MinIO no longer publishes images on Docker Hub; this is Chainguard's build of
+    # RELEASE.2026-12-14, pinned by digest. It runs as a non-root user and carries mc.
+    image: &minio cgr.dev/chainguard/minio@sha256:d55f7d1f66811a6c43e045dcbda56809e1d7517af3e873db801970799a4a30b1
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: zerg-local
+      MINIO_ROOT_PASSWORD: zerg-local-secret
+    ports: ["127.0.0.1:59000:9000", "127.0.0.1:59001:9001"]
+    volumes: ["minio:/data"]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Runs once: makes the bucket session transcripts go to, and the one the test suite uses.
+  bucket:
+    image: *minio
+    depends_on:
+      minio: { condition: service_healthy }
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["mc alias set store http://minio:9000 zerg-local zerg-local-secret && mc mb --ignore-existing store/zerg-sessions store/zerg-test"]
+    restart: "no"
+
+  # Runs once: applies supabase/migrations. Everything that reads the database waits for it.
+  migrate:
+    <<: *zerg
+    command: ["bun", "scripts/migrate.ts"]
+    environment:
+      <<: *database
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    <<: *zerg
+    command: ["bun", "apps/api/src/server.ts"]
+    environment:
+      <<: [*database, *object-store]
+      # signs the grants owning systems verify; set your own for anything but local use
+      ZERG_GRANT_SECRET: ${ZERG_GRANT_SECRET:-local-only-grant-secret}
+      PORT: "8787"
+    ports: ["127.0.0.1:58787:8787"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      bucket: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://localhost:8787/ready').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 5s
+    stop_grace_period: 20s
+
+  crons:
+    <<: *zerg
+    command: ["bun", "apps/crons/src/index.ts"]
+    environment:
+      <<: *database
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    stop_grace_period: 20s
+
+  compute:
+    <<: *zerg
+    command: ["bun", "apps/compute/src/index.ts"]
+    environment:
+      <<: *database
+      ZERG_API_URL: http://api:8787
+      # What a run starts, as a JSON array; the prompt is appended. Empty means the
+      # zerg harness (pi). "bun run e2e" sets it to the stub agent in scripts/.
+      ZERG_AGENT_CMD: ${ZERG_AGENT_CMD:-}
+      # This machine's name among a workspace's devices. A container's host name changes each time it
+      # is made again, so it is given one that stays.
+      ZERG_COMPUTE_NAME: ${ZERG_COMPUTE_NAME:-compose}
+      # The model provider key pi uses, handed on only if it is set where compose runs. An agent gets
+      # these and nothing else of this environment: not DATABASE_URL.
+      ANTHROPIC_API_KEY:
+      OPENAI_API_KEY:
+      OPENROUTER_API_KEY:
+    depends_on:
+      api: { condition: service_healthy }
+    # longer than the 20 s a run in hand gets to finish after SIGTERM
+    stop_grace_period: 40s
+
+volumes:
+  postgres:
+  minio:

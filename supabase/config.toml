@@ -1,0 +1,25 @@
+# Supabase CLI project file. With it, from the repository root:
+#   supabase start      a local Supabase with supabase/migrations applied
+#   supabase db push    applies migrations not yet on the linked project
+# bun run db:migrate keeps its record in the same table the CLI does
+# (supabase_migrations.schema_migrations), so the two can be mixed.
+project_id = "zerg"
+
+[db]
+port = 54322
+major_version = 17
+
+[db.migrations]
+enabled = true
+
+# No seed file: a workspace is created with "bun run bootstrap".
+[db.seed]
+enabled = false
+
+# Only the API plane talks to the database, over its own connection. Nothing is
+# served through PostgREST, and every table has row level security on with no
+# policies, so no schema is exposed.
+[api]
+enabled = true
+port = 54321
+schemas = []

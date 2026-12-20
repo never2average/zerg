@@ -1,0 +1,11 @@
+# Installed inside the image from the lockfile, for the image's platform
+**/node_modules
+.git
+.github
+docs
+# Never bake local settings or keys into an image
+.env
+.env.*
+!.env.example
+**/*.log
+.DS_Store

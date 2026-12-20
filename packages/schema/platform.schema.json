@@ -279,6 +279,10 @@
         "active_harness": {
           "$ref": "#/$defs/Id",
           "description": "Account id of the harness this person is currently using. They must be one of its players. Each switch is recorded in `changes`."
+        },
+        "admin": {
+          "type": "boolean",
+          "description": "Workspace admin: may create functions, add people, manage the harness library, enrol devices and move a resource between functions. It gives no say over what a function owns. The first person in a workspace is its first admin and there is always at least one. Each grant and revocation is recorded in `changes`."
         }
       }
     },
@@ -967,6 +971,15 @@
         "topic": {
           "type": "string",
           "description": "For context clarification: the owning function's context topic this was routed by."
+        },
+        "session": {
+          "$ref": "#/$defs/Id",
+          "description": "A session in the requester's own TODO list that the TODO asks about. The function asked may read it while the TODO is not void, and the resolution is also written into it as a line authored by the resolver. A TODO names at most one."
+        },
+        "entry": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Id of the line in `session` the TODO is asked at: an invitation to respond inline. Line ids count from 1 in the order lines were appended."
         }
       },
       "dependentRequired": {
@@ -975,6 +988,9 @@
         ],
         "version": [
           "artifact"
+        ],
+        "entry": [
+          "session"
         ]
       }
     },
@@ -1074,6 +1090,11 @@
         },
         "answer": {
           "type": "string"
+        },
+        "entry": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "When the TODO's `about` names a session: id of the line in that session where this resolution was written, authored by the resolver."
         },
         "counter": {
           "type": "object",
@@ -1439,6 +1460,62 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/Id"
+          },
+          "description": "Accounts and people, other than the owning TODO list's harness, who may read the session now. Derived from `participants`: every one whose `until` has not passed."
+        },
+        "participants": {
+          "description": "Who the session is shared with. The harness whose TODO list owns the session is not listed: anyone acting as it can read and append. Only that harness changes this list.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "can",
+              "invited_by",
+              "at"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "$ref": "#/$defs/Id",
+                "description": "A harness: anyone acting as it takes part."
+              },
+              "person": {
+                "$ref": "#/$defs/Id",
+                "description": "A person: they take part whichever harness they have active."
+              },
+              "can": {
+                "description": "read: may read the lines. respond: may also append lines, each recorded under the participant's own account.",
+                "enum": [
+                  "read",
+                  "respond"
+                ]
+              },
+              "invited_by": {
+                "$ref": "#/$defs/Id",
+                "description": "Account that shared the session."
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "until": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the share ends. Absent: until it is removed."
+              }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "account"
+                ]
+              },
+              {
+                "required": [
+                  "person"
+                ]
+              }
+            ]
           }
         },
         "started_at": {

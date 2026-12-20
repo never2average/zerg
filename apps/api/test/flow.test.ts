@@ -9,9 +9,6 @@ import { handle } from "../src/server";
 import { addFunction, addHarness, addPerson, addResource, createWorkspace, enrolDevice } from "../src/setup";
 import { verifyGrant } from "../src/todos";
 
-process.env.ZERG_GRANT_SECRET = "test-secret";
-process.env.ZERG_OBJECT_STORE_URL = "s3://zerg-sessions";
-
 const usd = { enum: "unit", value: "usd" };
 let server: ReturnType<typeof Bun.serve>;
 let ws: string;
@@ -73,28 +70,28 @@ test("consumption approval: routed to the owner, decided only by the owner", asy
   expect(t.state.value).toBe("open");
   expect((await as("bo", "inbox")).map((x: any) => x.id)).toContain(spend);
   expect((await as("cy", "inbox")).map((x: any) => x.id)).not.toContain(spend);
-  expect(as("asha", "todo_resolve", { id: spend, outcome: "approved" })).rejects.toThrow(/another function/);
-  expect(as("cy", "todo_get", { id: spend })).rejects.toThrow(/neither yours/);
+  await expect(as("asha", "todo_resolve", { id: spend, outcome: "approved" })).rejects.toThrow(/another function/);
+  await expect(as("cy", "todo_get", { id: spend })).rejects.toThrow(/neither yours/);
   const done = await as("bo", "todo_resolve", { id: spend, outcome: "approved" });
   expect(done.state.value).toBe("resolved");
   expect(done.resolution.person).toBe(who.bo!.person_id);
   const claims = verifyGrant(done.resolution.grant.token)!;
   expect(claims.resource).toBe(res.cloud);
   expect(claims.harness).toBe(who.asha!.harness_id);
-  expect(as("bo", "todo_resolve", { id: spend, outcome: "declined" })).rejects.toThrow(/not open/);
+  await expect(as("bo", "todo_resolve", { id: spend, outcome: "declined" })).rejects.toThrow(/not open/);
 });
 
 test("draws under the approval stop at the approved amount; refunds are contra rows", async () => {
   const d1 = await as("asha", "draw", { resource: res.cloud, amount: { quantity: 3000, unit: usd }, todo: spend });
   expect(d1.remaining).toBe(2000);
-  expect(as("asha", "draw", { resource: res.cloud, amount: { quantity: 2500, unit: usd }, todo: spend })).rejects.toThrow(/exceeds/);
-  expect(as("bo", "draw", { resource: res.cloud, amount: { quantity: 1, unit: usd }, todo: spend })).rejects.toThrow(/not approved for this harness/);
-  expect(as("asha", "draw", { resource: res.cloud, amount: { quantity: 1, unit: { enum: "unit", value: "doubloon" } }, todo: spend })).rejects.toThrow(/not a value/);
+  await expect(as("asha", "draw", { resource: res.cloud, amount: { quantity: 2500, unit: usd }, todo: spend })).rejects.toThrow(/exceeds/);
+  await expect(as("bo", "draw", { resource: res.cloud, amount: { quantity: 1, unit: usd }, todo: spend })).rejects.toThrow(/not approved for this harness/);
+  await expect(as("asha", "draw", { resource: res.cloud, amount: { quantity: 1, unit: { enum: "unit", value: "doubloon" } }, todo: spend })).rejects.toThrow(/not a value/);
   const r = await as("asha", "refund", { consumption: d1.id, quantity: 1000 });
   expect(r.refunded).toBe(1000);
   expect((await as("asha", "draw", { resource: res.cloud, amount: { quantity: 2500, unit: usd }, todo: spend })).remaining).toBe(500);
-  expect(as("asha", "refund", { consumption: d1.id, quantity: 2500 })).rejects.toThrow(/left to refund/);
-  expect(sql`update consumptions set quantity = 1 where id = ${d1.id}`.execute()).rejects.toThrow(/append-only/);
+  await expect(as("asha", "refund", { consumption: d1.id, quantity: 2500 })).rejects.toThrow(/left to refund/);
+  await expect(sql`update consumptions set quantity = 1 where id = ${d1.id}`.execute()).rejects.toThrow(/append-only/);
 });
 
 test("budget: created by an approved TODO, then drawn on without asking, up to its limit", async () => {
@@ -109,8 +106,8 @@ test("budget: created by an approved TODO, then drawn on without asking, up to i
   expect(budget.limit.quantity).toBe(1000);
   expect(budget.members).toEqual([who.asha!.person_id]);
   expect((await as("asha", "draw", { resource: res.cloud, amount: { quantity: 600, unit: usd }, budget: budget.id })).remaining).toBe(400);
-  expect(as("asha", "draw", { resource: res.cloud, amount: { quantity: 600, unit: usd }, budget: budget.id })).rejects.toThrow(/over its limit/);
-  expect(as("cy", "draw", { resource: res.cloud, amount: { quantity: 1, unit: usd }, budget: budget.id })).rejects.toThrow(/not a member/);
+  await expect(as("asha", "draw", { resource: res.cloud, amount: { quantity: 600, unit: usd }, budget: budget.id })).rejects.toThrow(/over its limit/);
+  await expect(as("cy", "draw", { resource: res.cloud, amount: { quantity: 1, unit: usd }, budget: budget.id })).rejects.toThrow(/not a member/);
   const up = await as("asha", "todo_raise", { type: "resource_budget_crud", payload: { op: "update", target: budget.id, budget: { limit: { quantity: 2000, unit: usd } } } });
   await as("bo", "todo_resolve", { id: up.id, outcome: "approved" });
   expect((await as("asha", "draw", { resource: res.cloud, amount: { quantity: 600, unit: usd }, budget: budget.id })).remaining).toBe(800);
@@ -120,7 +117,7 @@ test("budget: created by an approved TODO, then drawn on without asking, up to i
 });
 
 test("data access: asked for by level, granted by the owning function", async () => {
-  expect(as("asha", "todo_raise", { type: "resource_consumption_approval", payload: { resource: res.data, access: { enum: "access_level", value: "admin" }, purpose: "x" } })).rejects.toThrow(/does not offer/);
+  await expect(as("asha", "todo_raise", { type: "resource_consumption_approval", payload: { resource: res.data, access: { enum: "access_level", value: "admin" }, purpose: "x" } })).rejects.toThrow(/does not offer/);
   const t = await as("asha", "todo_raise", { type: "resource_consumption_approval", payload: { resource: res.data, access: { enum: "access_level", value: "read" }, purpose: "eval set" } });
   expect(t.to).toBe(fn.Infosec);
   const done = await as("cy", "todo_resolve", { id: t.id, outcome: "approved" });
@@ -129,10 +126,10 @@ test("data access: asked for by level, granted by the owning function", async ()
 });
 
 test("context clarification, hold and withdraw", async () => {
-  expect(as("asha", "todo_raise", { type: "context_clarification", payload: { question: "Where may this data live?" } })).rejects.toThrow(/which function/);
+  await expect(as("asha", "todo_raise", { type: "context_clarification", payload: { question: "Where may this data live?" } })).rejects.toThrow(/which function/);
   const q = await as("asha", "todo_raise", { type: "context_clarification", to: fn.Infosec, payload: { question: "Where may this data live?" } });
   expect((await as("cy", "todo_set_state", { id: q.id, state: "on_hold", note: "checking" })).state.value).toBe("on_hold");
-  expect(as("cy", "todo_set_state", { id: q.id, state: "withdrawn" })).rejects.toThrow(/only the requester/);
+  await expect(as("cy", "todo_set_state", { id: q.id, state: "withdrawn" })).rejects.toThrow(/only the requester/);
   const a = await as("cy", "todo_resolve", { id: q.id, outcome: "answered", answer: "EU only" });
   expect(a.resolution.answer).toBe("EU only");
   expect(a.events.map((e: any) => e.state.value)).toEqual(["open", "on_hold", "resolved"]);
@@ -150,11 +147,11 @@ test("artifact sections belong to one function each", async () => {
     sections: [{ key: "plan", owner: fn.Engineering, content: "v1" }, { key: "budget", owner: fn.Finance, content: "ignored: not mine" }],
   });
   expect(a.sections.find((s: any) => s.key === "budget").content).toBeUndefined();
-  expect(as("asha", "artifact_write_section", { artifact: a.id, key: "budget", content: "free money" })).rejects.toThrow(/owned by/);
+  await expect(as("asha", "artifact_write_section", { artifact: a.id, key: "budget", content: "free money" })).rejects.toThrow(/owned by/);
   const b = await as("bo", "artifact_write_section", { artifact: a.id, key: "budget", content: "5000 usd approved", sources: [spend] });
   expect(b.version).toBe(2);
   expect(b.sections.find((s: any) => s.key === "budget").version).toBe(2);
-  expect(as("bo", "artifact_set_status", { artifact: a.id, status: "done" })).rejects.toThrow(/opened/);
+  await expect(as("bo", "artifact_set_status", { artifact: a.id, status: "done" })).rejects.toThrow(/opened/);
   expect((await as("asha", "artifact_set_status", { artifact: a.id, status: "active" })).status.value).toBe("active");
   const t = await as("asha", "todo_raise", { type: "approach_approval", to: fn.Infosec, payload: { summary: "Use the dataset" }, initiatives: [a.id], links: [{ rel: "depends_on", todo: spend }] });
   expect(t.initiatives).toEqual([a.id]);
@@ -165,13 +162,13 @@ test("switching to a shared harness from the library", async () => {
   const shared = await addHarness(sql, ws, { name: "Finance close", function_id: fn.Finance! });
   const lib = await as("bo", "harness_library");
   expect(lib.find((h: any) => h.id === shared).can_switch).toBe(true);
-  expect(as("asha", "harness_switch", { harness: shared })).rejects.toThrow(/not a player/);
+  await expect(as("asha", "harness_switch", { harness: shared })).rejects.toThrow(/not a player/);
   await as("bo", "harness_switch", { harness: shared });
   const me = await as("bo", "whoami");
   expect(me.harness_id).toBe(shared);
   expect(me.person_id).toBe(who.bo!.person_id);
   const s = await as("bo", "session_start", {});
-  expect(s.uri).toBe(`s3://zerg-sessions/${ws}/${shared}/${s.id}.jsonl`);
+  expect(s.uri).toBe(`${process.env.ZERG_OBJECT_STORE_URL}/${ws}/${shared}/${s.id}.jsonl`);
   const [row] = await sql`select harness_id, device_id, person_id from sessions where id = ${s.id}`;
   expect(row.harness_id).toBe(shared);
   expect(row.device_id).toBe(me.device_id);

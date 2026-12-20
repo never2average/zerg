@@ -1,5 +1,6 @@
 // Workspace administration: what has to exist before any harness can connect.
-// Used by the bootstrap command and the tests; not exposed over MCP.
+// Used by the bootstrap command and the tests. Over MCP the same things are done
+// through admin.ts, which checks who is asking and records each change.
 import type { Sql } from "@zerg/db";
 import { issueKey } from "@zerg/identity";
 import type { Amount, EnumValue, Means } from "./common";
@@ -40,6 +41,8 @@ const SEED_ENUMS: Record<string, Value[]> = {
   access_level: [{ value: "read" }, { value: "write" }, { value: "admin" }],
   unit: [{ value: "usd" }, { value: "gpu_hour" }, { value: "hour" }, { value: "row" }, { value: "seat" }, { value: "token" }],
   device_kind: [{ value: "laptop" }, { value: "phone" }, { value: "server" }],
+  // what a requester may say about the answer it got (todo_accept)
+  todo_verdict: [{ value: "sufficient" }, { value: "insufficient" }],
 };
 
 export async function createWorkspace(sql: Sql, name: string): Promise<string> {
@@ -61,15 +64,33 @@ export async function addFunction(sql: Sql, workspace_id: string, name: string):
   return f.id;
 }
 
-/** A person, their membership of a function, and their own harness there (made active). */
+/**
+ * Inside a transaction: a person, their membership of a function, and their own
+ * harness there (made active). The first person in a workspace is its first admin.
+ */
+export async function insertPerson(
+  tx: Sql,
+  workspace_id: string,
+  p: { name: string; email?: string; function_id: string; role?: EnumValue; from?: string },
+) {
+  // one at a time per workspace, so two people cannot both be "the first"
+  await tx`select 1 from workspaces where id = ${workspace_id} for update`;
+  const [{ first }] = await tx`select not exists (select 1 from people where workspace_id = ${workspace_id}) as first`;
+  const [person] = await tx`
+    insert into people (workspace_id, name, email, workspace_admin) values (${workspace_id}, ${p.name}, ${p.email ?? null}, ${first}) returning id`;
+  const [member] = await tx`
+    insert into function_members (function_id, person_id, role, member_from)
+    values (${p.function_id}, ${person.id}, ${p.role ?? null}::jsonb, coalesce(${p.from ?? null}::timestamptz, now())) returning member_from`;
+  const [harness] = await tx`
+    insert into harnesses (workspace_id, function_id, person_id, name) values (${workspace_id}, ${p.function_id}, ${person.id}, ${p.name + "'s harness"}) returning id, name`;
+  await tx`update people set active_harness = ${harness.id} where id = ${person.id}`;
+  return { person_id: person.id as string, harness_id: harness.id as string, harness_name: harness.name as string, member_from: member.member_from as Date, admin: first as boolean };
+}
+
 export async function addPerson(sql: Sql, workspace_id: string, p: { name: string; email?: string; function_id: string }) {
   return sql.begin(async (tx) => {
-    const [person] = await tx`insert into people (workspace_id, name, email) values (${workspace_id}, ${p.name}, ${p.email ?? null}) returning id`;
-    await tx`insert into function_members (function_id, person_id, member_from) values (${p.function_id}, ${person.id}, now())`;
-    const [harness] = await tx`
-      insert into harnesses (workspace_id, function_id, person_id, name) values (${workspace_id}, ${p.function_id}, ${person.id}, ${p.name + "'s harness"}) returning id`;
-    await tx`update people set active_harness = ${harness.id} where id = ${person.id}`;
-    return { person_id: person.id as string, harness_id: harness.id as string };
+    const { person_id, harness_id } = await insertPerson(tx, workspace_id, p);
+    return { person_id, harness_id };
   });
 }
 
