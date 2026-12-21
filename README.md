@@ -52,7 +52,7 @@ Each team's own data and platforms sit outside all three. A harness reaches them
 | Object Store | Session transcripts (JSONL). Anything that speaks S3: Supabase Storage, MinIO, AWS. |
 | Crons Master | Schedules that start background agents. |
 | Compute Area | A separate fence for cloud agents. Each is an ordinary harness with its own account, and reaches state only through the API plane. |
-| Local TODO list tracker | On each device: a copy of the active harness's TODO list and its function's inbox, as the API plane last gave them. The platform stays the source of truth; the copy is what a person sees when it is out of reach. |
+| Local TODO list tracker | On each device, per harness: a copy of its TODO list and its function's inbox as the API plane last gave them, the harness's own working notes (never sent), and an outbox of TODOs raised while the platform was out of reach, sent in order when it is back. The platform stays the source of truth. |
 
 A person's active harness runs on their own laptop. They can switch to any existing harness in the library they are allowed to use, and pick up its TODO list and sessions.
 
@@ -88,6 +88,7 @@ packages/
   schema/     Workspace schema and shape validator
   db/         The Postgres connection and the change history
   harness/    The harness users run on their device: pi (pi.dev) set up to connect to the API plane
+  tracker/    The local TODO list tracker: mirror, private notes and offline outbox, one file per harness
 supabase/
   migrations/ Postgres tables
 scripts/      Migrator, and the end-to-end check of a running stack

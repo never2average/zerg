@@ -3,10 +3,12 @@
 // sends the session's transcript there as it grows, and adds the commands and
 // status line a person uses to see who they are acting as.
 //
-// The launcher copies this one file into the agent directory, so it must not
-// import anything from the rest of the package.
-import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
+// The launcher copies this file and the tracker package's one source file into
+// the agent directory, so it must import nothing else from the repository.
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
+import { Type } from "typebox";
+import { type State, Tracker, getActive, setActive } from "@zerg/tracker";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export type Api = { url: string; key: string };
@@ -103,6 +105,7 @@ export function readNewLines(file: string, offset: number): { lines: string[]; e
   }
 }
 
+type Tracked = NonNullable<State["mirror"]>;
 type Me = { harness_id: string; harness_name: string; function_id: string; function_name: string; person_id: string | null; device_id: string | null };
 
 const HEADINGS: Record<string, string> = {
@@ -111,31 +114,6 @@ const HEADINGS: Record<string, string> = {
   resource_consumption_approval: "Resource consumption approvals",
   resource_budget_crud: "Budget changes",
 };
-
-/**
- * The local TODO list tracker: this device's copy of one harness's TODO list
- * and its function's inbox, as the API plane last gave them. The platform stays
- * the source of truth; the copy is what a person still sees when it is out of reach.
- */
-export type Tracked = { as_of: string; harness_id: string; harness_name: string; function_name: string; todos: Record<string, any[]>; inbox: any[] };
-
-const trackerFile = (dir: string, harness_id: string) => join(dir, `${harness_id}.json`);
-
-export function writeTracker(dir: string, t: Tracked) {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  // written whole and then renamed, so a reader never sees half a file
-  const tmp = `${trackerFile(dir, t.harness_id)}.tmp`;
-  writeFileSync(tmp, JSON.stringify(t, null, 2), { mode: 0o600 });
-  renameSync(tmp, trackerFile(dir, t.harness_id));
-}
-
-export function readTracker(dir: string, harness_id: string): Tracked | undefined {
-  try {
-    return JSON.parse(readFileSync(trackerFile(dir, harness_id), "utf8"));
-  } catch {
-    return undefined;
-  }
-}
 
 /** One line for a TODO summary as inbox and todo_list return it. */
 function todoLine(t: any): string {
@@ -215,8 +193,8 @@ export default function (pi: ExtensionAPI) {
       lastHarness = who.harness_id;
       if (trackerDir) {
         try {
-          writeTracker(trackerDir, { as_of: new Date().toISOString(), harness_id: who.harness_id, harness_name: who.harness_name, function_name: who.function_name, todos, inbox: items });
-          writeFileSync(join(trackerDir, "active"), who.harness_id, { mode: 0o600 });
+          new Tracker(trackerDir, who.harness_id).setMirror({ as_of: new Date().toISOString(), harness_name: who.harness_name, function_name: who.function_name, todos, inbox: items });
+          setActive(trackerDir, who.harness_id);
         } catch {
           // a full or read-only disk must not disturb the session
         }
@@ -225,8 +203,38 @@ export default function (pi: ExtensionAPI) {
       // a refusal still came from a reachable plane, so who we are has not changed
       if (!(e instanceof Refused)) me = undefined;
       if (timedOut(e)) downUntil = Date.now() + downFor();
+      showStatus();
+      return;
     }
     showStatus();
+    await sendOutbox();
+  }
+
+  /** The tracker of the harness in use: the one the platform named, else the one this device last acted as. */
+  function tracker(): Tracker | undefined {
+    if (!trackerDir) return undefined;
+    const id = me?.harness_id ?? lastHarness ?? getActive(trackerDir);
+    return id ? new Tracker(trackerDir, id) : undefined;
+  }
+
+  /** Raise what was queued while the platform was out of reach, and tell the person what became of it. */
+  async function sendOutbox() {
+    const t = tracker();
+    if (!t || !me || !t.read().outbox.some((q) => !q.refused)) return;
+    const r = await t.drain(
+      async (args) => (await call(api, "todo_raise", args)).id,
+      (e) => e instanceof Refused,
+    );
+    const lines = [
+      ...r.sent.map((s) => `zerg: raised ${s.todo} (queued as ${s.queued})`),
+      ...r.refused.map((q) => `zerg: the platform refused ${q.id}: ${q.refused}. It stays in /outbox until you drop it.`),
+    ];
+    if (lines.length && ui?.hasUI) {
+      try {
+        ui.ui.notify(lines.join("\n"), r.refused.length ? "warning" : "info");
+      } catch {}
+    }
+    if (r.sent.length) soon("refresh", refresh);
   }
 
   async function open() {
@@ -340,14 +348,12 @@ export default function (pi: ExtensionAPI) {
   };
   const failed = (ctx: ExtensionContext, e: unknown) => report(ctx, `zerg: ${(e as Error).message}`, "error");
 
-  /** The local copy for the harness in use, when the API plane could not be reached (a refusal is an answer, not an outage). */
+  /** The mirror for the harness in use, when the API plane could not be reached (a refusal is an answer, not an outage). */
   function tracked(e: unknown): Tracked | undefined {
-    if (e instanceof Refused || !trackerDir) return undefined;
-    let id = me?.harness_id ?? lastHarness;
-    try {
-      id ??= readFileSync(join(trackerDir, "active"), "utf8").trim();
-    } catch {}
-    return id ? readTracker(trackerDir, id) : undefined;
+    if (e instanceof Refused) return undefined;
+    const t = tracker();
+    const m = t?.read().mirror;
+    return m ? m : undefined;
   }
   const stale = (t: Tracked) => `The API plane is out of reach. This is this device's copy for ${t.harness_name} from ${t.as_of}; it may be out of date.`;
   const inboxLines = (items: any[]) => items.map((t) => `${todoLine(t)}  (${t.type}, from ${t.raised_by})`);
@@ -412,6 +418,88 @@ export default function (pi: ExtensionAPI) {
         if (!t) return failed(ctx, e);
         report(ctx, [stale(t), ...todoLines(t.todos)].join("\n"), "warning");
       }
+    },
+  });
+
+  const noTracker = "Nothing is kept on this device: the harness was not started by the zerg launcher.";
+  const noteLines = (s: State, all: boolean) =>
+    s.notes.filter((n) => all || !n.done_at).map((n) => `${n.id}  ${n.done_at ? "done" : "open"}  ${n.text}`);
+  const outboxLines = (s: State) =>
+    s.outbox.map((q) => `${q.id}  ${q.refused ? `refused: ${q.refused}` : "waiting"}  ${todoLine({ id: "", state: "", payload: (q.args as any).payload }).trim()}`);
+
+  pi.registerCommand("notes", {
+    description: "This harness's own working notes, kept on this device only (/notes all includes finished ones)",
+    handler: async (args, ctx) => {
+      const t = tracker();
+      if (!t) return report(ctx, noTracker, "warning");
+      const lines = noteLines(t.read(), args.trim() === "all");
+      report(ctx, lines.length ? ["Notes on this device (never sent to the platform)", ...lines].join("\n") : "No open notes on this device.");
+    },
+  });
+
+  pi.registerCommand("outbox", {
+    description: "TODOs waiting to be raised when the API plane is back (/outbox drop <id> removes one)",
+    handler: async (args, ctx) => {
+      const t = tracker();
+      if (!t) return report(ctx, noTracker, "warning");
+      const [verb, id] = args.trim().split(/\s+/);
+      if (verb === "drop" && id) return report(ctx, t.unqueue(id) ? `Dropped ${id}.` : `Nothing queued as ${id}.`);
+      const lines = outboxLines(t.read());
+      report(ctx, lines.length ? ["Outbox: not yet raised on the platform", ...lines].join("\n") : "Outbox is empty.");
+    },
+  });
+
+  const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
+
+  pi.registerTool({
+    name: "local_notes",
+    label: "Local notes",
+    description:
+      "Your own working list for this harness, kept on this device and never sent to the platform. Use it to track steps of your own work. Anything you need from another function is not a note: raise a TODO for it.",
+    parameters: Type.Object({
+      action: Type.Union([Type.Literal("add"), Type.Literal("done"), Type.Literal("remove"), Type.Literal("list")]),
+      text: Type.Optional(Type.String({ description: "For add: the note." })),
+      id: Type.Optional(Type.String({ description: "For done and remove: the note id, e.g. N3." })),
+    }),
+    async execute(_id, params) {
+      const t = tracker();
+      if (!t) return text(noTracker);
+      if (params.action === "add") {
+        if (!params.text?.trim()) return text("Give the note's text.");
+        return text(`Noted as ${t.addNote(params.text.trim()).id}.`);
+      }
+      if (params.action === "done") return text(params.id && t.finishNote(params.id) ? `${params.id} is done.` : `No open note ${params.id ?? ""}.`);
+      if (params.action === "remove") return text(params.id && t.removeNote(params.id) ? `Removed ${params.id}.` : `No note ${params.id ?? ""}.`);
+      const lines = noteLines(t.read(), true);
+      return text(lines.length ? lines.join("\n") : "No notes.");
+    },
+  });
+
+  pi.registerTool({
+    name: "todo_raise_later",
+    label: "Raise TODO later",
+    description:
+      "Only when the zerg server cannot be reached: keep a TODO on this device to be raised, unchanged, as soon as it is back. Takes the same arguments as todo_raise. It is not raised yet, so nothing is approved or answered: do not act as if it were.",
+    parameters: Type.Object({
+      type: Type.Union([Type.Literal("context_clarification"), Type.Literal("approach_approval"), Type.Literal("resource_consumption_approval"), Type.Literal("resource_budget_crud")]),
+      to: Type.Optional(Type.String({ description: "Function to ask, where todo_raise needs it." })),
+      payload: Type.Record(Type.String(), Type.Unknown()),
+      initiatives: Type.Optional(Type.Array(Type.String())),
+      blocking: Type.Optional(Type.Boolean()),
+    }),
+    async execute(_id, params) {
+      const t = tracker();
+      if (!t) return text(noTracker);
+      // if the platform answers after all, raise it for real: a queued TODO must never shadow a live one
+      try {
+        const todo = await call(api, "todo_raise", params);
+        soon("refresh", refresh);
+        return text(`The platform was reachable, so this was raised now as ${todo.id}.`);
+      } catch (e) {
+        if (e instanceof Refused) return text(`The platform refused this TODO, so it was not queued: ${e.message}`);
+      }
+      const q = t.queue(params);
+      return text(`Queued as ${q.id}. It will be raised when the platform is back; until then it is not raised.`);
     },
   });
 

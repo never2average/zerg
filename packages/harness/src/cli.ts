@@ -10,6 +10,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Api, Refused, call } from "../extension/zerg.ts";
 
+const require = createRequire(import.meta.url);
+
 const home = process.env.ZERG_HOME ?? join(homedir(), ".zerg");
 const agentDir = join(home, "agent");
 const configFile = join(home, "config.json");
@@ -47,7 +49,13 @@ function prepareAgentDir(apiUrl: string) {
     },
   };
   writeFileSync(mcpFile, JSON.stringify(mcp, null, 2));
-  copyFileSync(join(here, "../extension/zerg.ts"), join(agentDir, "extensions", "zerg.ts"));
+  // The extension goes in as a directory of two files: itself, and the tracker package's one source
+  // file beside it, since nothing in the agent directory can resolve the repository's packages.
+  const ext = join(agentDir, "extensions", "zerg");
+  mkdirSync(ext, { recursive: true });
+  rmSync(join(agentDir, "extensions", "zerg.ts"), { force: true }); // where earlier versions put it
+  writeFileSync(join(ext, "index.ts"), readFileSync(join(here, "../extension/zerg.ts"), "utf8").replace('"@zerg/tracker"', '"./tracker.ts"'));
+  copyFileSync(require.resolve("@zerg/tracker"), join(ext, "tracker.ts"));
   copyFileSync(join(here, "../extension/APPEND_SYSTEM.md"), join(agentDir, "APPEND_SYSTEM.md"));
 }
 
@@ -126,7 +134,6 @@ if (args[0] === "status") {
 
 const config = findConfig() ?? fail("Not connected. Run: zerg login --url <api-url> --key <key>");
 prepareAgentDir(config.url);
-const require = createRequire(import.meta.url);
 const pkgFile = require.resolve("@earendil-works/pi-coding-agent/package.json");
 const pi = join(dirname(pkgFile), JSON.parse(readFileSync(pkgFile, "utf8")).bin.pi);
 const child = Bun.spawn(["node", pi, ...args], {

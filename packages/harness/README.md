@@ -97,4 +97,10 @@ DATABASE_URL=postgres://localhost:5432/zerg_test ZERG_GRANT_SECRET=test ZERG_OBJ
 
 ## Local TODO list tracker
 
-The harness keeps a copy of the active harness's open TODOs and its function's inbox on this device, in `~/.zerg/tracker/<harness id>.json` (readable only by you). It is refreshed when a session starts and after each agent run. `/todos` and `/inbox` show the live list; when the API plane cannot be reached they show this copy and say how old it is. The platform stays the source of truth: nothing is raised or resolved from the copy. `zerg logout` removes it.
+The tracker (`packages/tracker`) keeps one file per harness on this device, in `~/.zerg/tracker/`, readable only by you. It holds three things:
+
+- **Mirror.** The harness's open TODOs and its function's inbox, refreshed when a session starts and after each agent run. `/todos` and `/inbox` show the live lists; when the API plane cannot be reached they show the mirror and say how old it is.
+- **Notes.** The harness's own working list (`/notes`, and the `local_notes` tool for the model). Notes never leave the device.
+- **Outbox.** TODOs raised while the API plane was out of reach (the `todo_raise_later` tool). They are raised in order as soon as it is back. One the platform refuses stays in `/outbox` with the reason until you drop it with `/outbox drop <id>`.
+
+The platform stays the source of truth: a queued TODO has not been asked or approved. `zerg logout` removes the tracker.

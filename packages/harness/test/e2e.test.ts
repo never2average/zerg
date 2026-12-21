@@ -12,6 +12,7 @@ import { handle } from "../../../apps/api/src/server";
 import { addFunction, addHarness, addPerson, createWorkspace, enrolDevice } from "../../../apps/api/src/setup";
 import { sql } from "../../db/src/index";
 import zergExtension, { call, readNewLines } from "../extension/zerg";
+import { Tracker } from "@zerg/tracker";
 
 const CLI = join(import.meta.dir, "../src/cli.ts");
 const tmp = mkdtempSync(join(tmpdir(), "zerg-harness-"));
@@ -241,7 +242,7 @@ test("transcript lines the API plane did not take are sent again on the next flu
   process.env.ZERG_API_URL = plane.url.toString().replace(/\/$/, "");
   process.env.ZERG_KEY = "zk_KEY-1_x";
   try {
-    zergExtension({ on: (name: string, fn: any) => (on[name] = fn), registerCommand: () => {} } as any);
+    zergExtension({ on: (name: string, fn: any) => (on[name] = fn), registerCommand: () => {}, registerTool: () => {} } as any);
   } finally {
     for (const [k, v] of [["ZERG_API_URL", saved.url], ["ZERG_KEY", saved.key]] as const) v === undefined ? delete process.env[k] : (process.env[k] = v);
   }
@@ -373,9 +374,9 @@ test("commands and status line: /whoami, /todos, /inbox, then /switch to a harne
 test("the local TODO list tracker keeps this device's copy, and is what /todos shows when the API plane is out of reach", async () => {
   // the runs above left a copy for each harness this device acted as
   const mine = JSON.parse(readFileSync(join(home, "tracker", `${asha.harness_id}.json`), "utf8"));
-  expect(mine.harness_name).toBe("asha's harness");
-  expect(mine.todos.context_clarification.map((t: any) => t.payload.question)).toContain("asha's harness asks: what is the cloud budget this quarter?");
-  expect(Object.keys(mine.todos)).toEqual(["context_clarification", "approach_approval", "resource_consumption_approval", "resource_budget_crud"]);
+  expect(mine.mirror.harness_name).toBe("asha's harness");
+  expect(mine.mirror.todos.context_clarification.map((t: any) => t.payload.question)).toContain("asha's harness asks: what is the cloud budget this quarter?");
+  expect(Object.keys(mine.mirror.todos)).toEqual(["context_clarification", "approach_approval", "resource_consumption_approval", "resource_budget_crud"]);
   expect(readFileSync(join(home, "tracker", "active"), "utf8")).toBe(desk);
   expect(statSync(join(home, "tracker", `${asha.harness_id}.json`)).mode & 0o777).toBe(0o600);
 
@@ -388,6 +389,40 @@ test("the local TODO list tracker keeps this device's copy, and is what /todos s
   expect(off.stderr).toContain("Release desk");
   expect(off.stderr).toContain("who signs off the release?");
   expect(off.stdout + off.stderr).not.toContain(asha.token);
+}, 120_000);
+
+test("notes stay on the device; a TODO queued while the platform is out of reach is raised when it is back", async () => {
+  // what the two files installed for pi are: the extension, and the tracker package beside it
+  expect(existsSync(join(home, "agent", "extensions", "zerg", "tracker.ts"))).toBe(true);
+  expect(readFileSync(join(home, "agent", "extensions", "zerg", "index.ts"), "utf8")).toContain('from "./tracker.ts"');
+
+  const t = new Tracker(join(home, "tracker"), desk);
+  t.addNote("draft the release checklist");
+  const q = t.queue({ type: "context_clarification", to: finance, payload: { question: "queued offline: is the freeze lifted?" } });
+  const bad = t.queue({ type: "context_clarification", payload: { question: "queued with nobody to ask" } });
+
+  // out of reach: the lists are shown from this device, and nothing is sent
+  const dead = { ZERG_API_URL: "http://127.0.0.1:9", ZERG_KEY: asha.token };
+  const notes = await zerg(["-p", "/notes"], dead);
+  expect(notes.stderr).toContain("draft the release checklist");
+  const waiting = await zerg(["-p", "/outbox"], dead);
+  expect(waiting.stderr).toContain(`${q.id}  waiting`);
+  expect(t.read().outbox.length).toBe(2);
+
+  // back in reach: one run sends the outbox in order
+  expect((await zerg(["-p", "--model", "scripted/scripted", "Say something."])).code).toBe(0);
+  const raised = await sql`select raised_by, to_function from todos where workspace_id = ${ws} and payload->>'question' = 'queued offline: is the freeze lifted?'`;
+  expect(raised).toHaveLength(1);
+  expect(raised[0]).toMatchObject({ raised_by: desk, to_function: finance });
+  // the one the platform refused is kept with its reason, and the note never left the device
+  const left = t.read();
+  expect(left.outbox.map((x) => x.id)).toEqual([bad.id]);
+  expect(left.outbox[0]!.refused).toMatch(/which function/);
+  expect(left.notes.map((n) => n.text)).toEqual(["draft the release checklist"]);
+  expect((await sql`select count(*)::int as n from todos where workspace_id = ${ws} and payload::text like '%release checklist%'`)[0]!.n).toBe(0);
+  // a second run does not raise it again
+  expect((await zerg(["-p", "--model", "scripted/scripted", "Say something."])).code).toBe(0);
+  expect((await sql`select count(*)::int as n from todos where workspace_id = ${ws} and payload->>'question' = 'queued offline: is the freeze lifted?'`)[0]!.n).toBe(1);
 }, 120_000);
 
 test("logout forgets the connection on this device", async () => {

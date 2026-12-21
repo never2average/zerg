@@ -2,7 +2,7 @@
 // path with a space, being asked to stop, an API plane that takes the
 // connection and never answers, and a batch whose answer was lost.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sql } from "@zerg/db";
@@ -36,6 +36,8 @@ test("OPS-launcher-path: the launcher works from a checkout whose path has a spa
   mkdirSync(checkout, { recursive: true });
   cpSync(join(PACKAGE, "src"), join(checkout, "src"), { recursive: true });
   cpSync(join(PACKAGE, "extension"), join(checkout, "extension"), { recursive: true });
+  // a checkout brings its installed packages with it: the tracker, and what the extension imports
+  symlinkSync(join(PACKAGE, "node_modules"), join(checkout, "node_modules"));
   const home = join(tmp, "home one");
   const p = Bun.spawn(["bun", join(checkout, "src", "cli.ts"), "login", "--url", api.url.toString().replace(/\/$/, ""), "--key", token], {
     env: { ...clean(), ZERG_HOME: home },
@@ -46,7 +48,7 @@ test("OPS-launcher-path: the launcher works from a checkout whose path has a spa
   if (code !== 0) console.error(out, err);
   expect(code).toBe(0);
   expect(out).toContain("Connected as");
-  expect(existsSync(join(home, "agent", "extensions", "zerg.ts"))).toBe(true);
+  expect(existsSync(join(home, "agent", "extensions", "zerg", "index.ts"))).toBe(true);
   expect(existsSync(join(home, "agent", "APPEND_SYSTEM.md"))).toBe(true);
 });
 
@@ -87,7 +89,7 @@ function extensionAgainst(plane: ReturnType<typeof Bun.serve>, timeout_ms: numbe
   process.env.ZERG_API_URL = plane.url.toString().replace(/\/$/, "");
   process.env.ZERG_KEY = "zk_KEY-1_x";
   process.env.ZERG_API_TIMEOUT_MS = String(timeout_ms);
-  zergExtension({ on: (name: string, fn: any) => (on[name] = fn), registerCommand: () => {} } as any);
+  zergExtension({ on: (name: string, fn: any) => (on[name] = fn), registerCommand: () => {}, registerTool: () => {} } as any);
   const restore = () => {
     for (const [k, v] of [["ZERG_API_URL", saved.url], ["ZERG_KEY", saved.key], ["ZERG_API_TIMEOUT_MS", saved.timeout]] as const) v === undefined ? delete process.env[k] : (process.env[k] = v);
   };
