@@ -57,6 +57,7 @@
       "dependencies": {
         "@earendil-works/pi-coding-agent": "1.10.0",
         "@zerg/tracker": "workspace:*",
+        "@zerg/vault": "workspace:*",
         "typebox": "1.3.27",
       },
       "devDependencies": {
@@ -74,6 +75,10 @@
     },
     "packages/tracker": {
       "name": "@zerg/tracker",
+      "version": "0.0.0",
+    },
+    "packages/vault": {
+      "name": "@zerg/vault",
       "version": "0.0.0",
     },
   },
@@ -239,6 +244,8 @@
     "@zerg/schema": ["@zerg/schema@workspace:packages/schema"],
 
     "@zerg/tracker": ["@zerg/tracker@workspace:packages/tracker"],
+
+    "@zerg/vault": ["@zerg/vault@workspace:packages/vault"],
 
     "accepts": ["accepts@2.0.0", "", { "dependencies": { "mime-types": "^3.0.0", "negotiator": "^1.0.0" } }, "sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng=="],
 

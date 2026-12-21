@@ -11,37 +11,39 @@ flowchart TB
   subgraph local["LOCAL DEVICE — users' laptops"]
     h["Active harness<br/>one per user"]
     tracker[("Local TODO list tracker")]
+    vault[("Local key vault")]
     h --- tracker
-  end
-  subgraph compute["COMPUTE AREA — cloud agents"]
-    agents["Cloud agents<br/>each a harness with its own account"]
+    h --- vault
   end
   subgraph cloud["CLOUD — zerg server"]
     crons["Crons Master"]
+    subgraph compute["COMPUTE AREA — cloud agents"]
+      agents["Cloud agents<br/>each a harness with its own account"]
+    end
     api["API Plane<br/>MCP server"]
     identity["Identity Plane"]
     lib["Harness Library"]
     db[("Supabase")]
     store[("Object Store")]
+    crons -- "starts" --> agents
+    agents -- "MCP" --> api
     api --> identity
     api --> lib
     api --> db
     api --> store
   end
   h -- "MCP" --> api
-  agents -- "MCP" --> api
-  crons -. "starts" .-> agents
   classDef perim fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
   class cloud,local,compute perim
 ```
 
-Three fences, drawn dashed:
+The fences, drawn dashed:
 
 - **Cloud:** the zerg server. The API plane is the only thing that reaches identity, the harness library and storage.
-- **Compute area:** a fence of its own, where cloud agents run. They are outside the server and reach it the same way a laptop does: over MCP, each under its own account, with a key that lasts one run. The crons master only starts them.
-- **Local device:** each user's laptop, with their active harness and its local TODO list tracker.
+- **Compute area:** a fence inside the cloud, where cloud agents run. The crons master starts them. Each is a harness with its own account and a key that lasts one run, and it reaches state the way a laptop does: over MCP, through the API plane.
+- **Local device:** each user's laptop, with their active harness, its local TODO list tracker and its local key vault.
 
-Each team's own data and platforms sit outside all three. A harness reaches them with a signed grant from the owning team, never through zerg.
+Each team's own data and platforms sit outside the fences. A harness reaches them with a signed grant from the owning team, never through zerg.
 
 | Component | Role |
 |---|---|
@@ -51,7 +53,8 @@ Each team's own data and platforms sit outside all three. A harness reaches them
 | Supabase | Postgres system of record. |
 | Object Store | Session transcripts (JSONL). Anything that speaks S3: Supabase Storage, MinIO, AWS. |
 | Crons Master | Schedules that start background agents. |
-| Compute Area | A separate fence for cloud agents. Each is an ordinary harness with its own account, and reaches state only through the API plane. |
+| Compute Area | A fence inside the cloud for cloud agents. Each is an ordinary harness with its own account, and reaches state only through the API plane. |
+| Local key vault | On each device: one encrypted file holding the key to the API plane and the person's own keys (model providers, their function's systems). The same on every OS; locked with a passphrase or a device key. Nothing in it is sent to the platform. |
 | Local TODO list tracker | On each device, per harness: a copy of its TODO list and its function's inbox as the API plane last gave them, the harness's own working notes (never sent), and an outbox of TODOs raised while the platform was out of reach, sent in order when it is back. The platform stays the source of truth. |
 
 A person's active harness runs on their own laptop. They can switch to any existing harness in the library they are allowed to use, and pick up its TODO list and sessions.
@@ -89,6 +92,7 @@ packages/
   db/         The Postgres connection and the change history
   harness/    The harness users run on their device: pi (pi.dev) set up to connect to the API plane
   tracker/    The local TODO list tracker: mirror, private notes and offline outbox, one file per harness
+  vault/      The local key vault: one encrypted file, the same on every operating system
 supabase/
   migrations/ Postgres tables
 scripts/      Migrator, and the end-to-end check of a running stack

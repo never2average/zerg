@@ -24,11 +24,11 @@ zerg login --url https://zerg.example.com --key zk_KEY-12_...
 ZERG_KEY=zk_KEY-12_... zerg login --url https://zerg.example.com     # keeps the key out of shell history
 ```
 
-`login` checks the key against the API plane, then saves the URL and key to `~/.zerg/config.json` (mode 0600, readable only by you). The key is never printed.
+`login` checks the key against the API plane, then saves the URL to `~/.zerg/config.json` and the key to the local key vault.
 
 ```
 zerg status      # API plane, harness, function, person, device, inbox count, harnesses you can switch to
-zerg logout      # removes ~/.zerg/config.json
+zerg logout      # removes the connection and the platform key
 zerg logout --revoke   # also ends the key on the platform, for a device you are giving up
 ```
 
@@ -104,3 +104,17 @@ The tracker (`packages/tracker`) keeps one file per harness on this device, in `
 - **Outbox.** TODOs raised while the API plane was out of reach (the `todo_raise_later` tool). They are raised in order as soon as it is back. One the platform refuses stays in `/outbox` with the reason until you drop it with `/outbox drop <id>`.
 
 The platform stays the source of truth: a queued TODO has not been asked or approved. `zerg logout` removes the tracker.
+
+## Local key vault
+
+The vault (`packages/vault`) is one encrypted file in `~/.zerg/vault/`. It works the same on macOS, Linux and Windows: it uses only Node's crypto, no keychain or keyring. It holds the key to the API plane, and any keys of your own:
+
+```sh
+printf %s "$KEY" | zerg vault set ANTHROPIC_API_KEY   # the value comes from stdin, never an argument
+zerg vault list                                       # names only; a value is never shown
+zerg vault rm ANTHROPIC_API_KEY
+```
+
+Your own keys reach the harness as environment variables of the same name, which is where pi looks for provider keys. They are never sent to the platform.
+
+A new vault is sealed with a random key kept beside it in a file only you can read. That protects against the vault file being copied on its own, and no more. `zerg vault lock` seals it with a passphrase instead: then nothing on the disk can open it, and zerg asks for the passphrase each time it starts (or reads `ZERG_VAULT_PASSPHRASE`). A forgotten passphrase cannot be recovered; `zerg vault destroy` removes the vault so you can log in again. `zerg logout` removes the platform key and leaves your own keys.

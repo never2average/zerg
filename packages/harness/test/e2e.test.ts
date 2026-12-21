@@ -29,6 +29,7 @@ let desk: string;
 
 // what each server saw, so the test can say what the harness actually sent
 const modelRequests: any[] = [];
+const modelAuth: (string | null)[] = [];
 const appends: { id: string; lines: string[]; accepted: boolean }[] = [];
 
 const textOf = (content: unknown): string =>
@@ -57,6 +58,7 @@ async function modelServer(req: Request): Promise<Response> {
   if (!new URL(req.url).pathname.endsWith("/chat/completions")) return new Response("not found", { status: 404 });
   const body = (await req.json()) as any;
   modelRequests.push(body);
+  modelAuth.push(req.headers.get("authorization"));
   const move = nextMove(body);
   const chunk = (delta: unknown, finish_reason: string | null = null) =>
     `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 0, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
@@ -82,12 +84,12 @@ async function apiServer(req: Request): Promise<Response> {
 }
 
 /** Run the launcher the way a person would, with nothing zerg-related inherited from this shell. */
-async function zerg(args: string[], env: Record<string, string> = {}) {
+async function zerg(args: string[], env: Record<string, string> = {}, stdin?: string) {
   const { ZERG_API_URL: _u, ZERG_KEY: _k, ...clean } = process.env;
   const p = Bun.spawn(["bun", CLI, ...args], {
     cwd: work,
     env: { ...clean, ZERG_HOME: home, PI_OFFLINE: "1", ...env },
-    stdin: "ignore",
+    stdin: stdin === undefined ? "ignore" : Buffer.from(stdin),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -113,7 +115,7 @@ beforeAll(async () => {
   mkdirSync(join(home, "agent"), { recursive: true });
   writeFileSync(
     join(home, "agent", "models.json"),
-    JSON.stringify({ providers: { scripted: { baseUrl: `${model.url}v1`, api: "openai-completions", apiKey: "none", models: [{ id: "scripted" }] } } }),
+    JSON.stringify({ providers: { scripted: { baseUrl: `${model.url}v1`, api: "openai-completions", apiKey: "$SCRIPTED_KEY", models: [{ id: "scripted" }] } } }),
   );
 });
 
@@ -132,8 +134,41 @@ test("login saves the connection for this device without showing the key", async
   expect(r.stdout).toContain("asha's harness");
   expect(r.stdout + r.stderr).not.toContain(asha.token);
   expect(statSync(join(home, "config.json")).mode & 0o777).toBe(0o600);
-  // the key is in the one private file and nowhere in what pi reads
+  // the key is in the vault and nowhere else: not in the connection file, not in what pi reads
+  expect(readFileSync(join(home, "config.json"), "utf8")).not.toContain(asha.token);
   expect(readFileSync(join(home, "agent", "mcp.json"), "utf8")).not.toContain(asha.token);
+  expect(r.stdout).toContain("The key is kept in");
+  // and there it is encrypted
+  expect(readFileSync(join(home, "vault", "vault.json"), "utf8")).not.toContain(asha.token);
+  expect(statSync(join(home, "vault", "vault.json")).mode & 0o777).toBe(0o600);
+});
+
+test("the vault holds the person's own keys, shows names only, and hands them to the harness", async () => {
+  // a value given as an argument is not taken: only stdin is read
+  expect((await zerg(["vault", "set", "SCRIPTED_KEY", "sk-on-the-command-line"])).code).toBe(2);
+  const empty = await zerg(["vault", "set", "SCRIPTED_KEY"], {}, "");
+  expect(empty.code).toBe(2);
+  const set = await zerg(["vault", "set", "SCRIPTED_KEY"], {}, "sk-vault-secret-123\n");
+  expect(set.code).toBe(0);
+  expect((await zerg(["vault", "set", "lower_case"], {}, "x")).code).toBe(2);
+  expect((await zerg(["vault", "set", "ZERG_KEY"], {}, "x")).code).toBe(2);
+  const list = await zerg(["vault", "list"]);
+  expect(list.stdout).toContain("SCRIPTED_KEY");
+  expect(list.stdout).toContain("ZERG_KEY");
+  expect(list.stdout).not.toContain("sk-vault-secret-123");
+  expect(list.stdout).not.toContain(asha.token);
+
+  // locked with a passphrase, nothing on the disk opens the vault: zerg needs the passphrase to start
+  const pass = { ZERG_VAULT_PASSPHRASE: "correct horse battery" };
+  expect((await zerg(["vault", "lock"], pass)).code).toBe(0);
+  expect(existsSync(join(home, "vault", "device.key"))).toBe(false);
+  const locked = await zerg(["status"]);
+  expect(locked.code).toBe(2);
+  expect(locked.stderr).toContain("locked with a passphrase");
+  expect((await zerg(["status"], { ZERG_VAULT_PASSPHRASE: "wrong one" })).stderr).toContain("wrong passphrase");
+  expect((await zerg(["status"], pass)).stdout).toContain("asha's harness");
+  expect((await zerg(["vault", "unlock"], pass)).code).toBe(0);
+  expect((await zerg(["status"])).code).toBe(0);
 });
 
 test("status says who I am, which harness, and whether the API plane is reachable", async () => {
@@ -159,6 +194,8 @@ test("the harness works a task through the platform: a real agent loop raises a 
 
   // the loop ran: whoami, then todo_raise built from what whoami answered, then the final message
   expect(modelRequests.length).toBe(3);
+  // the model provider's key came out of the vault: it is in no file pi reads and was not in the shell
+  expect(new Set(modelAuth)).toEqual(new Set(["Bearer sk-vault-secret-123"]));
   const declared = modelRequests[0].tools.map((t: any) => t.function.name);
   expect(declared).toContain("mcp__zerg__whoami");
   expect(declared).toContain("mcp__zerg__todo_raise");
@@ -430,6 +467,10 @@ test("logout forgets the connection on this device", async () => {
   expect(r.code).toBe(0);
   expect(existsSync(join(home, "config.json"))).toBe(false);
   expect(existsSync(join(home, "tracker"))).toBe(false);
+  // the platform key is gone from the vault; the person's own key is still theirs
+  const kept = (await zerg(["vault", "list"])).stdout;
+  expect(kept).toContain("SCRIPTED_KEY");
+  expect(kept).not.toContain("ZERG_KEY");
   const s = await zerg(["status"]);
   expect(s.code).toBe(1);
   expect(s.stdout).toContain("Not connected");
@@ -459,7 +500,7 @@ test("the compute area runs the same harness as a background agent, and its tran
   const before = modelRequests.length;
   // the real compute loop body: a key for this run only, the zerg launcher, pi, the scripted model.
   // The run gets a home of its own; which model it uses comes from the agent directory named here.
-  expect(await runNext(sql, { api_url: apiUrl(), agent_home: join(home, "agent"), env: { PI_OFFLINE: "1" } })).toBe(queued!.id);
+  expect(await runNext(sql, { api_url: apiUrl(), agent_home: join(home, "agent"), env: { PI_OFFLINE: "1", SCRIPTED_KEY: "sk-for-the-agent" } })).toBe(queued!.id);
 
   const [run] = await sql`select status, exit_code, output from runs where id = ${queued!.id}`;
   if (run!.status !== "succeeded") console.error(run!.output);
