@@ -87,6 +87,8 @@ if (args[0] === "logout") {
   }
   const had = existsSync(configFile);
   rmSync(configFile, { force: true });
+  // the local TODO list tracker is a copy of company data: it goes with the connection
+  rmSync(join(home, "tracker"), { recursive: true, force: true });
   console.log(had ? `Logged out: removed ${configFile}.` : "Already logged out.");
   if (process.env.ZERG_API_URL && process.env.ZERG_KEY) console.log("ZERG_API_URL and ZERG_KEY are still set in this shell, and zerg will keep using them.");
   process.exit(0);
@@ -129,7 +131,7 @@ const pkgFile = require.resolve("@earendil-works/pi-coding-agent/package.json");
 const pi = join(dirname(pkgFile), JSON.parse(readFileSync(pkgFile, "utf8")).bin.pi);
 const child = Bun.spawn(["node", pi, ...args], {
   stdio: ["inherit", "inherit", "inherit"],
-  env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, ZERG_API_URL: config.url, ZERG_KEY: config.key },
+  env: { ...process.env, ZERG_HOME: home, PI_CODING_AGENT_DIR: agentDir, ZERG_API_URL: config.url, ZERG_KEY: config.key },
 });
 // Asked to stop, the launcher passes the request on and waits: pi ends its session in an orderly way
 // (the rest of the transcript is sent, the session is closed on the platform), and only then does this

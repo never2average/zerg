@@ -5,7 +5,8 @@
 //
 // The launcher copies this one file into the agent directory, so it must not
 // import anything from the rest of the package.
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export type Api = { url: string; key: string };
@@ -111,6 +112,31 @@ const HEADINGS: Record<string, string> = {
   resource_budget_crud: "Budget changes",
 };
 
+/**
+ * The local TODO list tracker: this device's copy of one harness's TODO list
+ * and its function's inbox, as the API plane last gave them. The platform stays
+ * the source of truth; the copy is what a person still sees when it is out of reach.
+ */
+export type Tracked = { as_of: string; harness_id: string; harness_name: string; function_name: string; todos: Record<string, any[]>; inbox: any[] };
+
+const trackerFile = (dir: string, harness_id: string) => join(dir, `${harness_id}.json`);
+
+export function writeTracker(dir: string, t: Tracked) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // written whole and then renamed, so a reader never sees half a file
+  const tmp = `${trackerFile(dir, t.harness_id)}.tmp`;
+  writeFileSync(tmp, JSON.stringify(t, null, 2), { mode: 0o600 });
+  renameSync(tmp, trackerFile(dir, t.harness_id));
+}
+
+export function readTracker(dir: string, harness_id: string): Tracked | undefined {
+  try {
+    return JSON.parse(readFileSync(trackerFile(dir, harness_id), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
 /** One line for a TODO summary as inbox and todo_list return it. */
 function todoLine(t: any): string {
   const p = t.payload ?? {};
@@ -127,6 +153,10 @@ export default function (pi: ExtensionAPI) {
   if (!url || !key) return;
   const api: Api = { url, key };
   const SWITCH_TOOL = "mcp__zerg__harness_switch";
+  // set by the launcher; without it (a bare pi with this extension) nothing is kept locally
+  const trackerDir = process.env.ZERG_HOME ? join(process.env.ZERG_HOME, "tracker") : undefined;
+  // the harness this device last acted as, so its tracker can be read when the plane cannot say who we are
+  let lastHarness: string | undefined;
 
   let me: Me | undefined;
   let inbox: number | undefined;
@@ -179,9 +209,18 @@ export default function (pi: ExtensionAPI) {
 
   async function refresh() {
     try {
-      const [who, items] = await Promise.all([call(api, "whoami"), call(api, "inbox")]);
+      const [who, items, todos] = await Promise.all([call(api, "whoami"), call(api, "inbox"), call(api, "todo_list", { open_only: true })]);
       me = who;
       inbox = items.length;
+      lastHarness = who.harness_id;
+      if (trackerDir) {
+        try {
+          writeTracker(trackerDir, { as_of: new Date().toISOString(), harness_id: who.harness_id, harness_name: who.harness_name, function_name: who.function_name, todos, inbox: items });
+          writeFileSync(join(trackerDir, "active"), who.harness_id, { mode: 0o600 });
+        } catch {
+          // a full or read-only disk must not disturb the session
+        }
+      }
     } catch (e) {
       // a refusal still came from a reachable plane, so who we are has not changed
       if (!(e instanceof Refused)) me = undefined;
@@ -301,6 +340,26 @@ export default function (pi: ExtensionAPI) {
   };
   const failed = (ctx: ExtensionContext, e: unknown) => report(ctx, `zerg: ${(e as Error).message}`, "error");
 
+  /** The local copy for the harness in use, when the API plane could not be reached (a refusal is an answer, not an outage). */
+  function tracked(e: unknown): Tracked | undefined {
+    if (e instanceof Refused || !trackerDir) return undefined;
+    let id = me?.harness_id ?? lastHarness;
+    try {
+      id ??= readFileSync(join(trackerDir, "active"), "utf8").trim();
+    } catch {}
+    return id ? readTracker(trackerDir, id) : undefined;
+  }
+  const stale = (t: Tracked) => `The API plane is out of reach. This is this device's copy for ${t.harness_name} from ${t.as_of}; it may be out of date.`;
+  const inboxLines = (items: any[]) => items.map((t) => `${todoLine(t)}  (${t.type}, from ${t.raised_by})`);
+  function todoLines(list: Record<string, any[]>): string[] {
+    const out: string[] = [];
+    for (const [type, items] of Object.entries(list)) {
+      out.push(`${HEADINGS[type] ?? type} (${items.length})`);
+      for (const t of items) out.push(`  ${todoLine(t)}  (to ${t.to})`);
+    }
+    return out;
+  }
+
   pi.registerCommand("whoami", {
     description: "The harness you are acting as, its function, and this device",
     handler: async (_args, ctx) => {
@@ -332,9 +391,11 @@ export default function (pi: ExtensionAPI) {
         inbox = items.length;
         showStatus();
         if (!items.length) return report(ctx, "Inbox is empty: nothing is waiting on your function.");
-        report(ctx, [`Inbox: ${items.length} waiting on your function, oldest first`, ...items.map((t) => `${todoLine(t)}  (${t.type}, from ${t.raised_by})`)].join("\n"));
+        report(ctx, [`Inbox: ${items.length} waiting on your function, oldest first`, ...inboxLines(items)].join("\n"));
       } catch (e) {
-        failed(ctx, e);
+        const t = tracked(e);
+        if (!t) return failed(ctx, e);
+        report(ctx, [stale(t), `Inbox: ${t.inbox.length} waiting on your function, oldest first`, ...inboxLines(t.inbox)].join("\n"), "warning");
       }
     },
   });
@@ -345,14 +406,11 @@ export default function (pi: ExtensionAPI) {
       try {
         const all = args.trim() === "all";
         const list: Record<string, any[]> = await call(api, "todo_list", { open_only: !all });
-        const out: string[] = [];
-        for (const [type, items] of Object.entries(list)) {
-          out.push(`${HEADINGS[type] ?? type} (${items.length})`);
-          for (const t of items) out.push(`  ${todoLine(t)}  (to ${t.to})`);
-        }
-        report(ctx, out.join("\n"));
+        report(ctx, todoLines(list).join("\n"));
       } catch (e) {
-        failed(ctx, e);
+        const t = tracked(e);
+        if (!t) return failed(ctx, e);
+        report(ctx, [stale(t), ...todoLines(t.todos)].join("\n"), "warning");
       }
     },
   });

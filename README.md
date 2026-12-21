@@ -10,30 +10,38 @@ Status: the platform runs end to end on one machine. Every box in the diagram is
 flowchart TB
   subgraph local["LOCAL DEVICE — users' laptops"]
     h["Active harness<br/>one per user"]
+    tracker[("Local TODO list tracker")]
+    h --- tracker
+  end
+  subgraph compute["COMPUTE AREA — cloud agents"]
+    agents["Cloud agents<br/>each a harness with its own account"]
   end
   subgraph cloud["CLOUD — zerg server"]
     crons["Crons Master"]
-    compute["Compute Area<br/>background agents"]
     api["API Plane<br/>MCP server"]
     identity["Identity Plane"]
     lib["Harness Library"]
     db[("Supabase")]
     store[("Object Store")]
-    crons --> compute
-    compute --> api
     api --> identity
     api --> lib
     api --> db
     api --> store
   end
   h -- "MCP" --> api
+  agents -- "MCP" --> api
+  crons -. "starts" .-> agents
   classDef perim fill:none,stroke:#555,stroke-width:2px,stroke-dasharray:6 4
-  class cloud,local perim
+  class cloud,local,compute perim
 ```
 
-Everything flows down into the API plane. Laptops and background agents are the same kind of client, and the API plane is the only thing that reaches identity, the harness library and storage.
+Three fences, drawn dashed:
 
-Each team's own data and platforms sit outside both perimeters. A harness reaches them with a signed grant from the owning team, never through zerg.
+- **Cloud:** the zerg server. The API plane is the only thing that reaches identity, the harness library and storage.
+- **Compute area:** a fence of its own, where cloud agents run. They are outside the server and reach it the same way a laptop does: over MCP, each under its own account, with a key that lasts one run. The crons master only starts them.
+- **Local device:** each user's laptop, with their active harness and its local TODO list tracker.
+
+Each team's own data and platforms sit outside all three. A harness reaches them with a signed grant from the owning team, never through zerg.
 
 | Component | Role |
 |---|---|
@@ -43,7 +51,8 @@ Each team's own data and platforms sit outside both perimeters. A harness reache
 | Supabase | Postgres system of record. |
 | Object Store | Session transcripts (JSONL). Anything that speaks S3: Supabase Storage, MinIO, AWS. |
 | Crons Master | Schedules that start background agents. |
-| Compute Area | Hosted background agents. Each is an ordinary harness with its own account. |
+| Compute Area | A separate fence for cloud agents. Each is an ordinary harness with its own account, and reaches state only through the API plane. |
+| Local TODO list tracker | On each device: a copy of the active harness's TODO list and its function's inbox, as the API plane last gave them. The platform stays the source of truth; the copy is what a person sees when it is out of reach. |
 
 A person's active harness runs on their own laptop. They can switch to any existing harness in the library they are allowed to use, and pick up its TODO list and sessions.
 

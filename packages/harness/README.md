@@ -94,3 +94,7 @@ The launcher passes the key to pi in the `ZERG_KEY` environment variable, which 
 ```
 DATABASE_URL=postgres://localhost:5432/zerg_test ZERG_GRANT_SECRET=test ZERG_OBJECT_STORE_URL=s3://zerg-sessions bun test packages/harness
 ```
+
+## Local TODO list tracker
+
+The harness keeps a copy of the active harness's open TODOs and its function's inbox on this device, in `~/.zerg/tracker/<harness id>.json` (readable only by you). It is refreshed when a session starts and after each agent run. `/todos` and `/inbox` show the live list; when the API plane cannot be reached they show this copy and say how old it is. The platform stays the source of truth: nothing is raised or resolved from the copy. `zerg logout` removes it.

@@ -370,10 +370,31 @@ test("commands and status line: /whoami, /todos, /inbox, then /switch to a harne
   expect(changes.map((c: any) => c.to_value)).toContain(desk);
 }, 60_000);
 
+test("the local TODO list tracker keeps this device's copy, and is what /todos shows when the API plane is out of reach", async () => {
+  // the runs above left a copy for each harness this device acted as
+  const mine = JSON.parse(readFileSync(join(home, "tracker", `${asha.harness_id}.json`), "utf8"));
+  expect(mine.harness_name).toBe("asha's harness");
+  expect(mine.todos.context_clarification.map((t: any) => t.payload.question)).toContain("asha's harness asks: what is the cloud budget this quarter?");
+  expect(Object.keys(mine.todos)).toEqual(["context_clarification", "approach_approval", "resource_consumption_approval", "resource_budget_crud"]);
+  expect(readFileSync(join(home, "tracker", "active"), "utf8")).toBe(desk);
+  expect(statSync(join(home, "tracker", `${asha.harness_id}.json`)).mode & 0o777).toBe(0o600);
+
+  // give the active harness something to track, let one run pick it up, then cut the platform off
+  await call({ url: apiUrl(), key: asha.token }, "todo_raise", { type: "context_clarification", to: finance, payload: { question: "who signs off the release?" } });
+  expect((await zerg(["-p", "--model", "scripted/scripted", "Say something."])).code).toBe(0);
+  const off = await zerg(["-p", "/todos"], { ZERG_API_URL: "http://127.0.0.1:9", ZERG_KEY: asha.token });
+  expect(off.code).toBe(0);
+  expect(off.stderr).toContain("out of reach");
+  expect(off.stderr).toContain("Release desk");
+  expect(off.stderr).toContain("who signs off the release?");
+  expect(off.stdout + off.stderr).not.toContain(asha.token);
+}, 120_000);
+
 test("logout forgets the connection on this device", async () => {
   const r = await zerg(["logout"]);
   expect(r.code).toBe(0);
   expect(existsSync(join(home, "config.json"))).toBe(false);
+  expect(existsSync(join(home, "tracker"))).toBe(false);
   const s = await zerg(["status"]);
   expect(s.code).toBe(1);
   expect(s.stdout).toContain("Not connected");
